@@ -30,7 +30,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import imageio_ffmpeg
 
@@ -813,6 +813,89 @@ def _is_title_topic_relevant(title: str, query: str, topic_text: str = "") -> bo
     return matched >= 1
 
 
+# Video stock CC0 (Pexels / Pixabay) — issue #1.
+_STOCK_LICENSES = {"pexels_video": "Pexels License", "pixabay_video": "Pixabay License"}
+_STOCK_MIN_BYTES = 500_000
+
+
+def _fetch_stock_broll(
+    queries: List[str],
+    footage_dir: Path,
+    aspect_ratio: str = "9:16",
+    min_clips: int = 2,
+) -> Tuple[List[Path], List[Dict[str, Any]]]:
+    """Tải B-roll từ kho stock CC0 (Pexels, rồi Pixabay) nếu có API key trong `.env`.
+
+    Dùng lại bộ tìm kiếm của `graph/asset_fetcher.py` (đã có sẵn cho pipeline
+    storyboard) nhưng chỉ gọi khi `PEXELS_API_KEY` / `PIXABAY_API_KEY` được cấu
+    hình — không có key thì trả về ([], []) ngay để caller rơi về luồng yt-dlp.
+    Trả về (danh sách file đã tải, bản ghi attribution cho `footage_sources.json`).
+    """
+    from graph import asset_fetcher
+
+    if not asset_fetcher.PEXELS_API_KEY and not asset_fetcher.PIXABAY_API_KEY:
+        return [], []
+
+    height = 1920 if aspect_ratio == "9:16" else 1080
+    used_ids: Set[str] = set()
+    downloaded: List[Path] = []
+    records: List[Dict[str, Any]] = []
+
+    for query in [q for q in queries if q and q.strip()][:3]:
+        if len(downloaded) >= min_clips:
+            break
+        clean_q = query.strip()
+        cands: List[Dict[str, Any]] = []
+        if asset_fetcher.PEXELS_API_KEY:
+            cands.extend(
+                asset_fetcher._search_pexels_candidates(
+                    clean_q, height, used_ids, no_human=False, limit=min_clips
+                )
+            )
+        if asset_fetcher.PIXABAY_API_KEY and len(cands) < min_clips:
+            cands.extend(
+                asset_fetcher._search_pixabay_candidates(
+                    clean_q, used_ids, no_human=False, limit=min_clips - len(cands)
+                )
+            )
+        for cand in cands:
+            if len(downloaded) >= min_clips:
+                break
+            asset_id = str(cand.get("asset_id") or "")
+            if not asset_id or asset_id in used_ids:
+                continue
+            used_ids.add(asset_id)
+            provider = str(cand.get("provider") or "stock_video")
+            safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", asset_id)
+            dest = footage_dir / f"broll_stock_{safe_id}.mp4"
+            ok = dest.exists() and dest.stat().st_size > _STOCK_MIN_BYTES
+            if not ok:
+                ok = (
+                    asset_fetcher._download_video(str(cand.get("url") or ""), dest)
+                    and dest.exists()
+                    and dest.stat().st_size > _STOCK_MIN_BYTES
+                )
+            if not ok:
+                dest.unlink(missing_ok=True)
+                continue
+            downloaded.append(dest)
+            records.append({
+                "provider": provider,
+                "asset_id": asset_id,
+                "url": cand.get("url") or "",
+                "label": cand.get("label") or "",
+                "license": _STOCK_LICENSES.get(provider, "Free stock license"),
+                "query": clean_q,
+                "file": dest.name,
+                "cached": False,
+            })
+            print(
+                f"   ├─ ✅ Stock {provider}: \"{str(cand.get('label') or asset_id)[:50]}\" "
+                f"({dest.stat().st_size / (1024*1024):.1f} MB)"
+            )
+    return downloaded, records
+
+
 def fetch_broll_footage(
     search_queries: List[str],
     run_dir: Path,
@@ -824,10 +907,12 @@ def fetch_broll_footage(
     """
     Tự động tìm kiếm và tải B-roll video:
     1. Nếu người dùng chỉ định `--footage <file_hoặc_thư_mục>` -> Sử dụng trực tiếp video của người dùng.
-    2. Nếu không chỉ định -> Tự động dùng `yt-dlp` tìm kiếm theo queries tiếng Anh chuẩn của LLM kịch bản.
+    2. Nếu có `PEXELS_API_KEY` / `PIXABAY_API_KEY` trong `.env` -> Ưu tiên tải video
+       stock CC0 từ Pexels (rồi Pixabay) theo queries tiếng Anh chuẩn của LLM kịch bản.
+    3. Nếu không có key (hoặc stock không đủ clip) -> Tự động dùng `yt-dlp` tìm kiếm theo queries tiếng Anh chuẩn của LLM kịch bản.
        - KIỂM DUYỆT TIÊU ĐỀ: Loại bỏ 100% video ca nhạc, vlog, gameplay, giải trí rác không liên quan.
        - Chỉ tải những video được xác nhận là phim tài liệu/khoa học/lịch sử đúng chủ đề.
-    3. Nếu YouTube nghẽn mạng hoặc không có video phù hợp -> Tự động kiến tạo footage điện ảnh HD đúng 100% chủ đề bằng AI Generator.
+    4. Nếu YouTube nghẽn mạng hoặc không có video phù hợp -> Tự động kiến tạo footage điện ảnh HD đúng 100% chủ đề bằng AI Generator.
     """
     footage_dir = run_dir / "footage"
     footage_dir.mkdir(parents=True, exist_ok=True)
@@ -864,23 +949,6 @@ def fetch_broll_footage(
             print(f"   ├─ Video: {ev.name} ({ev.stat().st_size / (1024*1024):.1f} MB)")
         return existing_videos
 
-    # Trường hợp 2: Tự động tìm kiếm & tải qua yt-dlp
-    ytdlp_cmd = _get_ytdlp_cmd()
-    _check_ytdlp_version(ytdlp_cmd)
-    ff_bin = _get_ffmpeg_bin()
-    downloaded_files: List[Path] = list(existing_videos)
-    source_records: List[Dict[str, Any]] = []
-    failed_records: List[Dict[str, Any]] = []
-    print(f"\n🔍 [B-Roll Auto-Fetch] Hệ thống tự động tìm và kiểm duyệt video tư liệu đúng chủ đề qua yt-dlp...")
-
-    # Thử dùng CLIP local để lọc thumbnail trước khi tải video (0-token, tự bỏ qua nếu offline/chưa tải CLIP)
-    clip_scorer = None
-    try:
-        from graph.visual_scorer import VisualFeatureScorer
-        clip_scorer = VisualFeatureScorer(use_clip=True)
-    except Exception:
-        clip_scorer = None
-
     # ƯU TIÊN SỐ 1: Các từ khóa tiếng Anh chuyên sâu do LLM biên kịch tạo ra
     combined_queries: List[str] = []
     topic_text = (topic or "").strip()
@@ -896,6 +964,37 @@ def fetch_broll_footage(
         for en_q in _translate_topic_to_english_queries(topic_text):
             if en_q not in combined_queries:
                 combined_queries.append(en_q)
+
+    # Trường hợp 2: Video stock CC0 (Pexels / Pixabay) nếu có API key trong .env.
+    # Không có key -> _fetch_stock_broll trả về ([], []) và rơi về luồng yt-dlp.
+    downloaded_files, source_records = _fetch_stock_broll(
+        combined_queries, footage_dir, aspect_ratio=aspect_ratio
+    )
+    if len(downloaded_files) >= 2:
+        print(f"🎬 [B-Roll Stock] Đã sẵn sàng {len(downloaded_files)} video stock CC0 (Pexels/Pixabay).")
+        try:
+            (run_dir / "footage_sources.json").write_text(
+                json.dumps(source_records, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        except Exception:
+            pass
+        return downloaded_files
+
+    # Trường hợp 3: Tự động tìm kiếm & tải qua yt-dlp
+    ytdlp_cmd = _get_ytdlp_cmd()
+    _check_ytdlp_version(ytdlp_cmd)
+    ff_bin = _get_ffmpeg_bin()
+    downloaded_files = list(existing_videos) + downloaded_files
+    failed_records: List[Dict[str, Any]] = []
+    print(f"\n🔍 [B-Roll Auto-Fetch] Hệ thống tự động tìm và kiểm duyệt video tư liệu đúng chủ đề qua yt-dlp...")
+
+    # Thử dùng CLIP local để lọc thumbnail trước khi tải video (0-token, tự bỏ qua nếu offline/chưa tải CLIP)
+    clip_scorer = None
+    try:
+        from graph.visual_scorer import VisualFeatureScorer
+        clip_scorer = VisualFeatureScorer(use_clip=True)
+    except Exception:
+        clip_scorer = None
 
     for query in combined_queries[:5]:
         clean_q = query.strip()
@@ -1085,7 +1184,7 @@ def fetch_broll_footage(
         print(f"🎬 [B-Roll Auto-Fetch] Đã sẵn sàng {len(downloaded_files)} video tư liệu thực tế.")
         return downloaded_files
 
-    # Trường hợp 3: Dự phòng các video sẵn có trong workspace/footage_{topic}
+    # Trường hợp 4: Dự phòng các video sẵn có trong workspace/footage_{topic}
     ws_dir = run_dir.parent
     safe_topic_slug = _slugify(topic_text)[:20]
     ref_candidates = [
@@ -1099,7 +1198,7 @@ def fetch_broll_footage(
                 print(f"🎬 [B-Roll Auto-Fetch] Sử dụng video từ thư mục tư liệu đúng chủ đề: {cand}")
                 return found
 
-    # Trường hợp 4: Tự động kiến tạo footage B-roll điện ảnh HD bằng AI đúng 100% chủ đề
+    # Trường hợp 5: Tự động kiến tạo footage B-roll điện ảnh HD bằng AI đúng 100% chủ đề
     fallback_clips = _generate_fallback_topic_broll(topic_text, footage_dir, aspect_ratio=aspect_ratio, count=4)
     if fallback_clips:
         return fallback_clips
