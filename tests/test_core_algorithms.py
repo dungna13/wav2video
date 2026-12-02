@@ -303,6 +303,130 @@ class TestCoreAlgorithms(unittest.TestCase):
             self.assertEqual(fails[0]["attempts"], 3)
             self.assertIn("429", fails[0]["error"])
 
+    def test_fetch_broll_footage_stock_provider_mocked_pexels(self) -> None:
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from graph.broll_director import fetch_broll_footage
+
+        def fake_download(url, dest):
+            Path(dest).write_bytes(b"\0" * 600_000)
+            return True
+
+        pexels_cands = [
+            {"provider": "pexels_video", "asset_id": "pexels:111", "url": "https://example.com/v111.mp4", "label": "mountain aerial"},
+            {"provider": "pexels_video", "asset_id": "pexels:222", "url": "https://example.com/v222.mp4", "label": "mountain lake"},
+        ]
+
+        with tempfile.TemporaryDirectory() as td:
+            run_dir = Path(td) / "run"
+            run_dir.mkdir(parents=True, exist_ok=True)
+            with patch("graph.asset_fetcher.PEXELS_API_KEY", "fake-pexels-key"), \
+                 patch("graph.asset_fetcher.PIXABAY_API_KEY", ""), \
+                 patch("graph.asset_fetcher._search_pexels_candidates", return_value=pexels_cands) as m_px, \
+                 patch("graph.asset_fetcher._search_pixabay_candidates") as m_pb, \
+                 patch("graph.asset_fetcher._download_video", side_effect=fake_download), \
+                 patch("graph.broll_director._get_ytdlp_cmd", side_effect=AssertionError("yt-dlp must not run when stock succeeds")):
+                files = fetch_broll_footage(["mountain aerial"], run_dir, topic="mountain")
+
+            self.assertEqual(len(files), 2)
+            self.assertTrue(all(f.exists() and f.stat().st_size > 500_000 for f in files))
+            m_px.assert_called_once()
+            m_pb.assert_not_called()
+
+            src_log = run_dir / "footage_sources.json"
+            self.assertTrue(src_log.exists())
+            records = json.loads(src_log.read_text(encoding="utf-8"))
+            self.assertEqual(len(records), 2)
+            self.assertEqual(records[0]["provider"], "pexels_video")
+            self.assertEqual(records[0]["asset_id"], "pexels:111")
+            self.assertEqual(records[0]["license"], "Pexels License")
+            self.assertEqual(records[0]["url"], "https://example.com/v111.mp4")
+            self.assertEqual(records[1]["asset_id"], "pexels:222")
+
+    def test_fetch_broll_footage_stock_provider_mocked_pixabay(self) -> None:
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from graph.broll_director import fetch_broll_footage
+
+        def fake_download(url, dest):
+            Path(dest).write_bytes(b"\0" * 600_000)
+            return True
+
+        pixabay_cands = [
+            {"provider": "pixabay_video", "asset_id": "pixabay:333", "url": "https://example.com/v333.mp4", "label": "mountain aerial"},
+            {"provider": "pixabay_video", "asset_id": "pixabay:444", "url": "https://example.com/v444.mp4", "label": "mountain lake"},
+        ]
+
+        with tempfile.TemporaryDirectory() as td:
+            run_dir = Path(td) / "run"
+            run_dir.mkdir(parents=True, exist_ok=True)
+            with patch("graph.asset_fetcher.PEXELS_API_KEY", ""), \
+                 patch("graph.asset_fetcher.PIXABAY_API_KEY", "fake-pixabay-key"), \
+                 patch("graph.asset_fetcher._search_pexels_candidates") as m_px, \
+                 patch("graph.asset_fetcher._search_pixabay_candidates", return_value=pixabay_cands) as m_pb, \
+                 patch("graph.asset_fetcher._download_video", side_effect=fake_download), \
+                 patch("graph.broll_director._get_ytdlp_cmd", side_effect=AssertionError("yt-dlp must not run when stock succeeds")):
+                files = fetch_broll_footage(["mountain aerial"], run_dir, topic="mountain")
+
+            self.assertEqual(len(files), 2)
+            m_px.assert_not_called()
+            m_pb.assert_called_once()
+
+            src_log = run_dir / "footage_sources.json"
+            self.assertTrue(src_log.exists())
+            records = json.loads(src_log.read_text(encoding="utf-8"))
+            self.assertEqual(len(records), 2)
+            self.assertEqual(records[0]["provider"], "pixabay_video")
+            self.assertEqual(records[0]["asset_id"], "pixabay:333")
+            self.assertEqual(records[0]["license"], "Pixabay License")
+
+    def test_fetch_broll_footage_no_stock_keys_falls_back_to_ytdlp(self) -> None:
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import MagicMock, patch
+        from graph.broll_director import fetch_broll_footage
+
+        with tempfile.TemporaryDirectory() as td:
+            run_dir = Path(td) / "run"
+            run_dir.mkdir(parents=True, exist_ok=True)
+
+            # Fake yt-dlp: search returns 1 candidate, download fails 3 times
+            def fake_run(cmd, *args, **kwargs):
+                m = MagicMock()
+                if "--flat-playlist" in cmd:
+                    m.returncode = 0
+                    m.stdout = "vid123\tMountain aerial 4k\t45\tNatGeo\tCreative Commons\t\n"
+                    m.stderr = ""
+                else:
+                    m.returncode = 1
+                    m.stdout = ""
+                    m.stderr = "HTTP Error 429: Too Many Requests"
+                return m
+
+            with patch("graph.broll_director.WORKSPACE_DIR", Path(td)), \
+                 patch("graph.asset_fetcher.PEXELS_API_KEY", ""), \
+                 patch("graph.asset_fetcher.PIXABAY_API_KEY", ""), \
+                 patch("graph.asset_fetcher._search_pexels_candidates", side_effect=AssertionError("stock search must not run without keys")), \
+                 patch("graph.asset_fetcher._search_pixabay_candidates", side_effect=AssertionError("stock search must not run without keys")), \
+                 patch("graph.broll_director._get_ytdlp_cmd", return_value=["yt-dlp"]), \
+                 patch("graph.broll_director._check_ytdlp_version", return_value=None), \
+                 patch("graph.broll_director._generate_fallback_topic_broll", return_value=[run_dir / "fallback.mp4"]), \
+                 patch("graph.broll_director.time.sleep", return_value=None), \
+                 patch("subprocess.run", side_effect=fake_run):
+                files = fetch_broll_footage(["mountain aerial"], run_dir, topic="mountain")
+                self.assertEqual(len(files), 1)
+
+            fail_log = run_dir / "footage_failed_sources.json"
+            self.assertTrue(fail_log.exists())
+            fails = json.loads(fail_log.read_text(encoding="utf-8"))
+            self.assertEqual(fails[0]["id"], "vid123")
+
     def test_generate_broll_script_outline_expand_and_word_guard(self) -> None:
         from unittest.mock import patch
         import graph.broll_director as bd
