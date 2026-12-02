@@ -55,7 +55,8 @@ Pick any starter task below or open an issue to discuss your idea:
 
 ## 📋 Pull Request Checklist
 
-1. Keep changes focused and add/update unit tests in `tests/` for new logic.
-2. Ensure `PYTHONPATH=. python -m unittest discover -s tests -v` passes.
-3. **Never commit `.env`, API keys, copyrighted books, or large `.mp4`/`.wav` outputs.**
+1. Target the **`dev`** branch for new features and fixes (we test on `dev` before promoting to `main`).
+2. Keep changes focused and add/update unit tests in `tests/` for new logic.
+3. Ensure `PYTHONPATH=. python -m unittest discover -s tests -v` passes.
+4. **Never commit `.env`, API keys, copyrighted books, or large `.mp4`/`.wav` outputs.**
 
