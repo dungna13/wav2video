@@ -127,9 +127,12 @@ Hai tác phẩm phim tài liệu hoàn chỉnh được xuất xưởng tự đ�
   • Zero Graph Library   • 0đ phí API, 100% CPU                          • Angle Miner 4 góc    • Prompt 2 tầng
 ```
 
-### 1. Phim B-Roll Tài Liệu Dài 3–5 Phút
+### 1. Phim B-Roll Tài Liệu Dài 1–15 Phút (`--dual` 9:16 & 16:9)
 * **Đối tượng**: Khám phá khoa học, vũ trụ, khảo cổ, kỳ án, bí ẩn lịch sử.
-* **Cơ chế**: LLM viết kịch bản 10–22 phân đoạn, tính toán chính xác ~135 từ/phút (nhịp 1.15x tự nhiên không nuốt chữ). Tự động tìm từ khóa tiếng Anh, kéo footage 4K từ YouTube và cắt dựng liên hoàn.
+* **Cơ chế (`v0.2.0`)**:
+  - Kịch bản 2 bước **Outline → Expand + Word-count Guard** tự căn theo tốc độ đọc thật của từng giọng TTS.
+  - Quét ranh giới cảnh trước bằng FFmpeg `scdet` (`_single_shot_intervals`) để không cắt ngang chuyển cảnh, kết hợp **Smart Crop 9:16** bám sát chủ thể và lọc khung hình đa tầng.
+  - Tùy biến font `.ttf`/`.otf` & cỡ chữ phụ đề ngay trong `app.py` hoặc CLI (`--sub-font`, `--sub-font-size`), tự động nén $\le 20\text{ MB}$ (`--max-mb`).
 
 ### 2. Nhân Bản Giọng Nói Offline Tiếng Việt (F5-TTS Voice Clone)
 * **Đối tượng**: Nhà sáng tạo muốn có chất giọng độc quyền, trầm ấm truyền cảm.

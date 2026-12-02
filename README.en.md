@@ -27,7 +27,8 @@
 Most AI video tools output static slideshows with robotic voices and off-topic stock clips. **`wav2video`** is engineered like a real documentary post-production pipeline:
 
 * 🎬 **Dynamic Speech-Cadence Pacing (2.5s–4s)**: Cuts align to true sentence-level TTS timestamps (`audio_sentence_timings.json`), with a 2-step **Outline → Expand + Word-count Guard** supporting **1 to 15 minute** documentaries.
-* 🎯 **Smart Subject-Aware 9:16 Crop + Multi-Stage QC**: Tracks edge + temporal motion + local CLIP embeddings to keep the main subject centered when cropping `16:9` footage to `9:16`, while rejecting dark, static, blurry, letterboxed, watermarked, or duplicate (`dHash`) clips.
+* 🎯 **FFmpeg `scdet` Shot Indexing + Smart 9:16 Crop + Multi-Stage QC**: Pre-indexes unbroken single-shot intervals via FFmpeg `scdet` to eliminate mid-cut scene jumps, tracks edge + temporal motion + local CLIP embeddings to keep the main subject centered when cropping `16:9` to `9:16`, and rejects dark, static, blurry, letterboxed, watermarked, or duplicate (`dHash`) clips.
+* 🎨 **Custom Subtitle Fonts (`--sub-font` / `--sub-font-size`)**: Pick any `.ttf`/`.otf` font and size in Desktop GUI (`app.py`) or CLI, with automatic sentence-level ASS sync.
 * 📱💻 **Dual Output (`--dual`) & Auto `<= 20 MB` Compression**: Generate both **Mobile (`9:16`)** and **Laptop/YouTube (`16:9`)** masters in one run, automatically compressed under 20 MB via 2-pass H.264 (`--max-mb`), and cleaned down to final videos + `broll_script.json` + `post_info.txt`.
 * 🎚️ **Broadcast Audio (`-14 LUFS`)**: Studio EQ, automatic BGM ducking, and offline F5-TTS voice cloning (`--voice clone`) or Edge-TTS profiles.
 
