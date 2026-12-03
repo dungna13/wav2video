@@ -800,6 +800,34 @@ lavfi.scd.time=5.400000
             self.assertEqual(out, p)
             self.assertEqual(p.stat().st_size, 50_000)
 
+    def test_generate_broll_script_upper_word_cap(self) -> None:
+        from unittest.mock import patch
+        import graph.broll_director as bd
+
+        outline_resp = {
+            "title": "Overlong Test",
+            "broll_search_queries": ["tunguska 4k"],
+            "acts": [
+                {"act_index": 1, "act_title": "Hook", "act_goal": "Mở", "num_sections": 2, "target_words": 150},
+                {"act_index": 2, "act_title": "Body", "act_goal": "Thân", "num_sections": 2, "target_words": 150},
+                {"act_index": 3, "act_title": "Outro", "act_goal": "Kết", "num_sections": 2, "target_words": 150},
+            ],
+        }
+        # Mỗi hồi viết quá dài (4 x 120 = 480 từ/hồi -> tổng 1440 từ >> 480 * 1.12 cho 3 phút clone)
+        long_act = lambda label: {
+            "sections": [
+                {"title": f"{label}_{i}", "narration_vn": ("dài " * 120).strip(), "visual_mood": "3d", "broll_query_en": "tunguska"}
+                for i in range(4)
+            ]
+        }
+        calls = [outline_resp, long_act("Hồi 1"), long_act("Hồi 2"), long_act("Hồi 3")]
+        with patch.object(bd, "call_gemini_thinking_structured", side_effect=calls):
+            res = bd.generate_broll_script("Tunguska", duration_mins=3.0, voice="clone")
+            # 3.0 * 160 = 480 -> max cap = 537 (giữ Hook đầu & Kết cuối)
+            self.assertLessEqual(res["actual_word_count"], int(480 * 1.12) + 120)
+            self.assertEqual(res["sections"][0]["title"], "Hồi 1_0")
+            self.assertEqual(res["sections"][-1]["title"], "Hồi 3_3")
+
 
 if __name__ == "__main__":
     unittest.main()

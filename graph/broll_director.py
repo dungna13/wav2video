@@ -569,7 +569,7 @@ def generate_broll_script(
         est_wpm = 160.0
     else:
         eff_sp = max(0.75, min(1.5, float(speed or 1.15)))
-        est_wpm = 290.0 * eff_sp
+        est_wpm = 235.0 * eff_sp
     target_words = max(120, int(round(duration_mins * est_wpm)))
     num_acts = max(3, min(7, int(round(duration_mins * 1.1)) + 1))
     words_per_act = max(60, int(round(target_words / float(num_acts))))
@@ -647,7 +647,7 @@ PHÂN BỔ ĐỘ DÀI:
 - Câu kết của hồi trước (để nối mạch tự nhiên): "{previous_tail[-220:] if previous_tail else '(Đây là hồi mở đầu)'}"
 
 YÊU CẦU GIỌNG KỂ & ĐỘ DÀI:
-1. Tổng độ dài hồi này đạt khoảng **{act_words} từ** ({act_n_secs} phân đoạn, mỗi phân đoạn ~{per_sec_words}–{per_sec_words + 15} từ).
+1. Tổng độ dài hồi này đạt khoảng **{act_words} từ** (TUYỆT ĐỐI KHÔNG vượt quá {act_words + 20} từ; chia thành {act_n_secs} phân đoạn, mỗi phân đoạn ~{per_sec_words} từ).
 2. Dùng giọng đối thoại Hỏi–Đáp tự nhiên (Micro-Q&A: "Nó làm thế nào ư?", "Bạn không nghe nhầm đâu", "Nói một câu đơn giản...") và **ít nhất 1 ẩn dụ so sánh đời thường** cho số liệu/khái niệm khó.
 3. KHÔNG viết số/ký hiệu khó đọc TTS như `%`, `km/h`; nếu dùng tên riêng nước ngoài viết tự nhiên dễ đọc.
 4. Với từng phân đoạn, `broll_query_en` BẮT BUỘC là cụm tiếng Anh ngắn chứa tên chủ đề chính của "{topic}" + bối cảnh cụ thể của câu đó (vd: `"quetzalcoatlus flying over forest 3d documentary"`).
@@ -682,6 +682,20 @@ Hãy viết bổ sung đúng **{extra_secs} phân đoạn** đào sâu thêm b�
                 all_sections = all_sections[:-1] + extra_list + [all_sections[-1]]
             else:
                 all_sections.extend(extra_list)
+
+    # Upper-bound Cap: nếu LLM viết dài vượt quá +12% mục tiêu, tự động cắt bớt phân đoạn giữa
+    # (giữ nguyên Hook đầu và phần Kết cuối) để thời lượng video bám sát `duration_mins`.
+    max_words_cap = int(target_words * 1.12)
+    total_words = sum(len(s.get("narration_vn", "").split()) for s in all_sections)
+    if total_words > max_words_cap and len(all_sections) > 4:
+        trimmed = 0
+        while total_words > max_words_cap and len(all_sections) > 4:
+            # Cắt từ phần giữa ngay trước đoạn kết (index -2) để giữ mạch mở & kết
+            removed = all_sections.pop(-2)
+            total_words -= len(removed.get("narration_vn", "").split())
+            trimmed += 1
+        if trimmed:
+            print(f"   ✂️ [Duration Cap] Đã rút gọn {trimmed} phân đoạn dư -> còn {total_words}/{target_words} từ để khớp {duration_mins:.1f} phút.")
 
     if not all_sections:
         print("[B-Roll Director] Không sinh được phân đoạn nào -> Sử dụng bộ kịch bản dự phòng.")
