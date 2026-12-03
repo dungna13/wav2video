@@ -145,15 +145,22 @@ def _generate_cinematic_ambient_bgm(
     sample_rate: int,
     voice_env: np.ndarray,
     music_mood: str = "",
+    bgm_mode: str = "synth",
 ) -> np.ndarray:
     """
-    Sử dụng file nhạc nền trong `assets/bgm/` (theo `music_mood` nếu có, mặc định `cinematic_piano_ambient.mp3`)
-    và áp dụng Auto-Ducking tự động hạ âm lượng khi có giọng đọc vang lên.
+    Sinh nhạc nền chống dính bản quyền TikTok:
+    - `synth` (mặc định): hòa âm tổng hợp 100% bằng toán học (0% rủi ro Content ID).
+    - `none`: không nhạc nền (chỉ giọng đọc).
+    - `file`: dùng file `.mp3` trong `assets/bgm/` nếu người dùng tự chọn.
     """
     import subprocess
     import imageio_ffmpeg
 
-    bgm_path = _resolve_bgm_file(music_mood)
+    mode = (bgm_mode or "synth").strip().lower()
+    if mode in ("none", "off", "no_bgm", "mute"):
+        return np.zeros(num_samples, dtype=np.float32)
+
+    bgm_path = _resolve_bgm_file(music_mood) if mode == "file" else None
     pad = None
 
     if bgm_path is not None and bgm_path.exists():
@@ -498,6 +505,7 @@ def _master_and_mix(
     music_mood: str = "",
     engine_name: str = "Edge-TTS Studio",
     skip_dsp: bool = False,
+    bgm_mode: str = "synth",
 ) -> Path:
     # Luôn giữ sample rate nguyên bản của bộ sinh giọng (Edge-TTS 24kHz / VITS 24kHz)
     # Tuyệt đối KHÔNG dùng scipy.signal.resample (Fourier FFT) trên toàn bộ mảng audio dài hàng triệu samples vì sẽ làm méo tiếng / rè kim loại!
@@ -506,8 +514,9 @@ def _master_and_mix(
     mastered_voice = raw_voice if skip_dsp else _apply_studio_broadcast_dsp(raw_voice, eff_sr)
     win_len = max(1, int(0.08 * eff_sr))
     voice_env = np.convolve(np.abs(mastered_voice), np.ones(win_len) / win_len, mode="same")
-    bgm = _generate_cinematic_ambient_bgm(len(mastered_voice), eff_sr, voice_env, music_mood=music_mood)
-    bgm_weight = 1.10
+    bgm = _generate_cinematic_ambient_bgm(len(mastered_voice), eff_sr, voice_env, music_mood=music_mood, bgm_mode=bgm_mode)
+    mode_low = (bgm_mode or "synth").strip().lower()
+    bgm_weight = 0.0 if mode_low in ("none", "off", "no_bgm", "mute") else (0.22 if mode_low == "synth" else 1.10)
     final_mix = mastered_voice * 1.0 + bgm * bgm_weight
     if sfx_events:
         for t_sec, cue in sfx_events:
@@ -1032,6 +1041,7 @@ def synthesize_scene_voiceover(
         music_mood=music_mood,
         engine_name=engine_label,
         skip_dsp=clone_done,
+        bgm_mode=str(kwargs.get("bgm_mode", "synth")),
     )
     try:
         sent_ckpt = wav_path.parent / "audio_sentence_timings.json"

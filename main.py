@@ -60,6 +60,7 @@ def _parse_args(argv) -> Dict[str, Any]:
         "sub_style": "none",
         "sub_font": "",  # TÊN FAMILY HOẶC ĐƯỜNG DẪN FILE .TTF/.OTF (RỖNG = ARIAL MẶC ĐỊNH)
         "sub_font_size": 0,  # CỠ CHỮ PHỤ ĐỀ (PX); 0 = TỰ TÍNH THEO CHIỀU CAO VIDEO
+        "bgm_mode": "synth",  # "synth" (0% BẢN QUYỀN), "none" (TẮT BGM), HOẶC "file" (MP3 CŨ)
         "batch": "",
         "list_voices": False,
         "block_sec": 14.0,
@@ -174,6 +175,10 @@ def _parse_args(argv) -> Dict[str, Any]:
                 opts["sub_font_size"] = 0
         elif a == "--no-sub":
             opts["sub_mode"] = "none"
+        elif a == "--no-bgm":
+            opts["bgm_mode"] = "none"
+        elif a == "--bgm-mode":
+            opts["bgm_mode"] = next(it, "synth").strip().lower()
         elif a == "--block-sec":
             raw = next(it, "14").strip()
             try:
@@ -393,6 +398,7 @@ def main():
             sub_font_size=opts.get("sub_font_size") or None,
             script_file=opts.get("script_file") or None,
             max_mb=opts.get("max_mb", 20.0),
+            bgm_mode=opts.get("bgm_mode", "synth"),
         )
         return
 

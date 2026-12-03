@@ -1355,11 +1355,12 @@ def synthesize_broll_narration(
     voice_name: str = "vanthanhthu",
     speed_rate: float = 1.15,
     music_mood: str = "cinematic_mystery_suspense",
+    bgm_mode: str = "synth",
 ) -> Tuple[Path, List[Tuple[float, float]], float]:
     """
     Sinh file audio thuyết minh hoàn chỉnh từ danh sách các sections:
     - Trả về đường dẫn file `.wav`, mốc thời gian từng đoạn `(start, end)`, và tổng thời lượng audio.
-    - Nhạc nền huyền bí được tự động hạ âm lượng (auto-ducking) khi có tiếng thuyết minh.
+    - Nhạc nền tổng hợp chống bản quyền (`bgm_mode="synth"`) hoặc tắt hẳn (`"none"`).
     """
     wav_path = run_dir / "voiceover_studio.wav"
     scene_texts = [_extract_narration(s) for s in sections if _extract_narration(s)]
@@ -1368,13 +1369,14 @@ def synthesize_broll_narration(
     if voice_name.lower().strip() in ("clone", "f5tts", "offline_clone"):
         speed_rate = 0.68
 
-    print(f"\n🎙️ [B-Roll Audio] Đang lồng tiếng {len(scene_texts)} phân đoạn (Giọng: {voice_name}, Tốc độ: {speed_rate}x)...")
+    print(f"\n🎙️ [B-Roll Audio] Đang lồng tiếng {len(scene_texts)} phân đoạn (Giọng: {voice_name}, Tốc độ: {speed_rate}x, BGM: {bgm_mode})...")
     out_wav, timings = synthesize_scene_voiceover(
         scene_texts=scene_texts,
         output_filename=wav_path,
         voice_name=voice_name,
         speed_rate=speed_rate,
         music_mood=music_mood,
+        bgm_mode=bgm_mode,
     )
 
     # Đo độ dài file WAV thực tế
@@ -2501,6 +2503,7 @@ def _compute_pipeline_input_hash(
     script_file: Optional[str],
     sub_font_name: str = "",
     sub_font_size: Optional[int] = None,
+    bgm_mode: str = "synth",
 ) -> Tuple[str, Dict[str, Any]]:
     """Tính SHA-1 đầu vào để phát hiện checkpoint cũ không còn khớp tham số."""
     script_sha1 = ""
@@ -2536,6 +2539,7 @@ def _compute_pipeline_input_hash(
         "sub_style": (sub_style or "").strip(),
         "sub_font_name": (sub_font_name or "").strip(),
         "sub_font_size": int(sub_font_size) if sub_font_size else 0,
+        "bgm_mode": (bgm_mode or "synth").strip().lower(),
         "script_sha1": script_sha1,
     }
     payload = json.dumps(params, sort_keys=True, ensure_ascii=False).encode("utf-8")
@@ -2592,6 +2596,7 @@ def run_broll_pipeline(
     script_file: Optional[str] = None,
     max_mb: float = 20.0,
     keep_intermediates: bool = False,
+    bgm_mode: str = "synth",
 ) -> Dict[str, Any]:
     """
     Điểm vào duy nhất cho chế độ B-Roll (Cắt video có sẵn/tự lấy + ghép Audio 3-5 phút + Subtitles).
@@ -2617,6 +2622,7 @@ def run_broll_pipeline(
         sub_font_name=sub_font_name,
         sub_font_size=sub_font_size,
         script_file=script_file,
+        bgm_mode=bgm_mode,
     )
     _validate_and_update_checkpoint_meta(run_dir, ckpt_hash, ckpt_params)
 
@@ -2707,6 +2713,7 @@ def run_broll_pipeline(
                 voice_name=voice,
                 speed_rate=speed,
                 music_mood=mood_hint or "cinematic_mystery_suspense",
+                bgm_mode=bgm_mode,
             )
             timings_ckpt.write_text(json.dumps(timings, ensure_ascii=False), encoding="utf-8")
         stage_timings["audio_sec"] = round(time.time() - t_s2, 2)

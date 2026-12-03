@@ -828,6 +828,21 @@ lavfi.scd.time=5.400000
             self.assertEqual(res["sections"][0]["title"], "Hồi 1_0")
             self.assertEqual(res["sections"][-1]["title"], "Hồi 3_3")
 
+    def test_bgm_mode_synth_and_none_avoid_copyright_mp3(self) -> None:
+        from unittest.mock import patch
+        import graph.audio_sync as aus
+
+        sr = 24000
+        env = np.zeros(sr * 2, dtype=np.float32)
+        with patch.object(aus, "_resolve_bgm_file") as m_res:
+            bgm_synth = aus._generate_cinematic_ambient_bgm(len(env), sr, env, bgm_mode="synth")
+            self.assertEqual(m_res.call_count, 0)
+            self.assertGreater(float(np.max(np.abs(bgm_synth))), 0.0)
+
+            bgm_none = aus._generate_cinematic_ambient_bgm(len(env), sr, env, bgm_mode="none")
+            self.assertEqual(m_res.call_count, 0)
+            self.assertEqual(float(np.max(np.abs(bgm_none))), 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
