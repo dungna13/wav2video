@@ -843,6 +843,71 @@ lavfi.scd.time=5.400000
             self.assertEqual(m_res.call_count, 0)
             self.assertEqual(float(np.max(np.abs(bgm_none))), 0.0)
 
+    def test_broll_flow_studio_prep_and_render_dual(self) -> None:
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import app as gui_app
+        import graph.broll_director as bd
+
+        cfg = {
+            "topic": "Flow Test",
+            "duration_mins": 1.0,
+            "voice": "vanthanhthu",
+            "aspect": "both",
+            "sub_style": "tiktok_white",
+            "max_mb": 20.0,
+        }
+        prep_cmd = gui_app.build_flow_prep_command(cfg)
+        self.assertIn("--flow", prep_cmd)
+        rnd_cmd = gui_app.build_flow_render_command("/tmp/flow_run", cfg)
+        self.assertIn("--broll-flow-render", rnd_cmd)
+        self.assertIn("/tmp/flow_run", rnd_cmd)
+
+        with tempfile.TemporaryDirectory() as td:
+            rd = Path(td) / "flow_run"
+            fake_script = {
+                "title": "Flow Dino",
+                "sections": [
+                    {"section_index": 1, "title": "S1", "narration_vn": "Xin chào.", "visual_mood": "3D", "broll_query_en": "dino flying"},
+                    {"section_index": 2, "title": "S2", "narration_vn": "Tạm biệt.", "visual_mood": "3D", "broll_query_en": "dino landing"},
+                ],
+            }
+            rd.mkdir(parents=True, exist_ok=True)
+            fake_wav = rd / "voiceover_studio.wav"
+            ff = bd._get_ffmpeg_bin()
+            subprocess.run(
+                [ff, "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "2.0", str(fake_wav)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True,
+            )
+
+            with patch.object(bd, "generate_broll_script", return_value=fake_script), \
+                 patch.object(bd, "synthesize_broll_narration", return_value=(fake_wav, [(0.0, 1.0), (1.0, 2.0)], 2.0)):
+                prep_res = bd.prepare_broll_flow_prompts(
+                    topic="Flow Dino",
+                    duration_mins=1.0,
+                    aspect_ratio="both",
+                    sub_style="tiktok_white",
+                    output_dir=str(rd),
+                )
+            self.assertTrue((rd / "flow_prompts.txt").exists())
+            self.assertEqual(len(prep_res["blocks"]), 1)
+
+            # Giả lập người dùng upload 1 clip .mp4 tải từ Google Flow vào flow_clips/
+            clip1 = rd / "flow_clips" / "1.mp4"
+            subprocess.run(
+                [ff, "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:d=1.5:r=10", "-pix_fmt", "yuv420p", str(clip1)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True,
+            )
+
+            out_res = bd.render_broll_flow_clips(rd, aspect_ratio="both", sub_style="none", max_mb=20.0)
+            self.assertIn("9:16", out_res["outputs_by_ratio"])
+            self.assertIn("16:9", out_res["outputs_by_ratio"])
+            self.assertTrue((rd / "final_master.mp4").exists())
+            self.assertTrue((rd / "final_master_16x9.mp4").exists())
+            self.assertTrue((rd / "post_info.txt").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

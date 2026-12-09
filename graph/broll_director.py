@@ -1365,10 +1365,6 @@ def synthesize_broll_narration(
     wav_path = run_dir / "voiceover_studio.wav"
     scene_texts = [_extract_narration(s) for s in sections if _extract_narration(s)]
 
-    # Với giọng Clone, đặt tốc độ 0.68x để bù lại nhịp nói rất nhanh của file mẫu, giúp giọng trầm tĩnh, rõ chữ, chuẩn phim tài liệu (không bị tua nhanh)
-    if voice_name.lower().strip() in ("clone", "f5tts", "offline_clone"):
-        speed_rate = 0.68
-
     print(f"\n🎙️ [B-Roll Audio] Đang lồng tiếng {len(scene_texts)} phân đoạn (Giọng: {voice_name}, Tốc độ: {speed_rate}x, BGM: {bgm_mode})...")
     out_wav, timings = synthesize_scene_voiceover(
         scene_texts=scene_texts,
@@ -2891,3 +2887,335 @@ def run_broll_pipeline(
     print("=" * 96)
 
     return manifest
+
+
+# =====================================================================
+# 8. LUỒNG GOOGLE FLOW STUDIO (2 BƯỚC: XUẤT PROMPT -> NẠP CLIP & RENDER)
+# =====================================================================
+def _build_flow_blocks(
+    sections: List[Dict[str, Any]],
+    timings: List[Tuple[float, float]],
+    max_block_sec: float = 8.0,
+) -> List[Dict[str, Any]]:
+    """Gom các phân đoạn theo mốc audio thật thành từng Block vừa khít giới hạn giây của Google Flow."""
+    blocks: List[Dict[str, Any]] = []
+    cur_secs: List[int] = []
+    cur_start: Optional[float] = None
+    cur_end: float = 0.0
+    cur_queries: List[str] = []
+    cur_moods: List[str] = []
+    cur_texts: List[str] = []
+
+    def _flush() -> None:
+        nonlocal cur_secs, cur_start, cur_end, cur_queries, cur_moods, cur_texts
+        if not cur_secs or cur_start is None:
+            return
+        idx = len(blocks) + 1
+        dur = round(max(1.0, cur_end - cur_start), 2)
+        base_visual = "; ".join(dict.fromkeys([q for q in cur_queries if q])) or "cinematic science documentary scene"
+        mood_hint = ", ".join(dict.fromkeys([m for m in cur_moods if m]))
+        prev_anchor = ""
+        if blocks:
+            prev_anchor = f"Continuing seamlessly from the previous scene ({blocks[-1]['base_visual'][:65]}), "
+        prompt_en = (
+            f"{prev_anchor}{base_visual}. "
+            f"{(mood_hint + '. ') if mood_hint else ''}"
+            "Photorealistic 3D documentary cinematography, dramatic natural lighting, smooth cinematic camera motion, "
+            "ultra-detailed 4K, clean full-bleed frame with no text, no subtitles, no watermark."
+        )
+        blocks.append({
+            "block_index": idx,
+            "section_indices": list(cur_secs),
+            "start_sec": round(cur_start, 2),
+            "end_sec": round(cur_end, 2),
+            "duration_sec": dur,
+            "base_visual": base_visual,
+            "narration_preview": " ".join(cur_texts)[:180],
+            "prompt_en": prompt_en,
+        })
+        cur_secs = []
+        cur_start = None
+        cur_end = 0.0
+        cur_queries = []
+        cur_moods = []
+        cur_texts = []
+
+    for i, sec in enumerate(sections):
+        if i >= len(timings):
+            break
+        st, en = float(timings[i][0]), float(timings[i][1])
+        sec_dur = max(0.5, en - st)
+        if cur_start is not None and (en - cur_start) > max_block_sec and cur_secs:
+            _flush()
+        if cur_start is None:
+            cur_start = st
+        cur_end = en
+        cur_secs.append(int(sec.get("section_index", i + 1)))
+        q = str(sec.get("broll_query_en") or "").strip()
+        m = str(sec.get("visual_mood") or "").strip()
+        t = _extract_narration(sec)
+        if q:
+            cur_queries.append(q)
+        if m:
+            cur_moods.append(m)
+        if t:
+            cur_texts.append(t)
+        if sec_dur >= max_block_sec:
+            _flush()
+
+    _flush()
+    return blocks
+
+
+def prepare_broll_flow_prompts(
+    topic: str,
+    duration_mins: float = 3.0,
+    voice: str = "vanthanhthu",
+    speed: float = 1.15,
+    aspect_ratio: str = "9:16",
+    sub_style: str = "tiktok_white",
+    sub_font_name: str = DEFAULT_SUBTITLE_FONT_NAME,
+    sub_font_size: Optional[int] = None,
+    block_sec: float = 8.0,
+    output_dir: Optional[str] = None,
+    script_file: Optional[str] = None,
+    max_mb: float = 20.0,
+    bgm_mode: str = "synth",
+) -> Dict[str, Any]:
+    """
+    Bước 1 cho Google Flow: sinh kịch bản, thu âm sạch (0% bản quyền) và xuất `flow_prompts.txt`
+    + `flow_manifest.json` để người dùng copy prompt sang Google Flow tạo video.
+    """
+    ts = time.strftime("%m%d_%H%M%S")
+    slug = _slugify(topic or "flow_video")[:32]
+    run_dir = Path(output_dir) if output_dir else Path(WORKSPACE_DIR) / f"flow_{slug}_{ts}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    clips_dir = run_dir / "flow_clips"
+    clips_dir.mkdir(parents=True, exist_ok=True)
+
+    print("=" * 96)
+    print("🎬 GOOGLE FLOW STUDIO — BƯỚC 1: SINH KỊCH BẢN, AUDIO & PROMPT FLOW")
+    print(f"📌 Chủ đề      : {topic}")
+    print(f"⏱️  Thời lượng  : {duration_mins:.1f} phút | Block Flow: ~{block_sec:.0f}s")
+    print(f"📁 Thư mục     : {run_dir.resolve()}")
+    print("=" * 96)
+
+    if script_file and Path(script_file).exists():
+        script_data = json.loads(Path(script_file).read_text(encoding="utf-8"))
+    else:
+        script_data = generate_broll_script(
+            topic=topic,
+            duration_mins=duration_mins,
+            voice=voice,
+            speed=speed,
+        )
+    sections = _normalize_sections(script_data.get("sections", []))
+    script_data["sections"] = sections
+    (run_dir / "broll_script.json").write_text(
+        json.dumps(script_data, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    mood_hint = " ".join(str(s.get("visual_mood", "")) for s in sections[:2])
+    wav_path, timings, total_audio_sec = synthesize_broll_narration(
+        sections=sections,
+        run_dir=run_dir,
+        voice_name=voice,
+        speed_rate=speed,
+        music_mood=mood_hint or "cinematic_mystery_suspense",
+        bgm_mode=bgm_mode,
+    )
+    (run_dir / "audio_timings.json").write_text(
+        json.dumps(timings, ensure_ascii=False), encoding="utf-8"
+    )
+
+    blocks = _build_flow_blocks(sections, timings, max_block_sec=max(4.0, float(block_sec or 8.0)))
+    prompt_lines = [
+        f"# GOOGLE FLOW PROMPTS — {script_data.get('title', topic)}",
+        f"# Tổng thời lượng audio: {total_audio_sec:.1f}s | Số clip cần tạo: {len(blocks)}",
+        f"# Tải clip từ Google Flow đặt tên 1.mp4, 2.mp4... bỏ vào: {clips_dir.resolve()}",
+        "=" * 88,
+        "",
+    ]
+    for b in blocks:
+        prompt_lines.extend([
+            f"--- BLOCK {b['block_index']} ({b['duration_sec']:.1f}s | [{b['start_sec']:.1f}s -> {b['end_sec']:.1f}s]) ---",
+            f"Lời thoại VN: {b['narration_preview']}",
+            f"PROMPT EN: {b['prompt_en']}",
+            "",
+        ])
+    prompts_file = run_dir / "flow_prompts.txt"
+    prompts_file.write_text("\n".join(prompt_lines), encoding="utf-8")
+
+    manifest = {
+        "mode": "broll_flow",
+        "topic": topic,
+        "title": script_data.get("title", topic),
+        "run_dir": str(run_dir.resolve()),
+        "clips_dir": str(clips_dir.resolve()),
+        "prompts_file": str(prompts_file.resolve()),
+        "audio_path": str(wav_path.resolve()),
+        "total_audio_sec": round(total_audio_sec, 2),
+        "aspect_ratio": aspect_ratio,
+        "sub_style": sub_style,
+        "sub_font_name": sub_font_name,
+        "sub_font_size": sub_font_size,
+        "max_mb": max_mb,
+        "blocks": blocks,
+    }
+    (run_dir / "flow_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    print(f"\n✅ ĐÃ XUẤT {len(blocks)} PROMPT GOOGLE FLOW: {prompts_file.resolve()}")
+    print(f"📂 Thư mục bỏ clip tải về: {clips_dir.resolve()}")
+    print(f"FLOW_RUN_DIR={run_dir.resolve()}")
+    return manifest
+
+
+def render_broll_flow_clips(
+    run_dir: Path,
+    aspect_ratio: Optional[str] = None,
+    sub_style: Optional[str] = None,
+    sub_font_name: Optional[str] = None,
+    sub_font_size: Optional[int] = None,
+    max_mb: Optional[float] = None,
+) -> Dict[str, Any]:
+    """
+    Bước 2 cho Google Flow: đọc các clip `.mp4` đã upload/tải vào `run_dir/flow_clips/`,
+    cắt/lặp vừa khít từng Block, ghép audio + phụ đề ASS + tự nén <= `max_mb` (cả 9:16 và 16:9).
+    """
+    rd = Path(run_dir)
+    manifest_path = rd / "flow_manifest.json"
+    if not manifest_path.exists():
+        raise FileNotFoundError(f"Không tìm thấy flow_manifest.json trong: {rd}")
+    flow_meta = json.loads(manifest_path.read_text(encoding="utf-8"))
+    script_data = json.loads((rd / "broll_script.json").read_text(encoding="utf-8"))
+    sections = _normalize_sections(script_data.get("sections", []))
+    timings = [tuple(x) for x in json.loads((rd / "audio_timings.json").read_text(encoding="utf-8"))]
+    wav_path = rd / "voiceover_studio.wav"
+    total_audio_sec = _get_video_duration(wav_path)
+
+    clips_dir = rd / "flow_clips"
+    valid_exts = {".mp4", ".mov", ".mkv", ".webm"}
+    def _nat_key(p: Path) -> Tuple[int, str]:
+        m = re.match(r"^(\d+)", p.stem)
+        return (int(m.group(1)) if m else 10**9, p.name.lower())
+    found_clips = sorted(
+        [p for p in clips_dir.iterdir() if p.is_file() and p.suffix.lower() in valid_exts],
+        key=_nat_key,
+    ) if clips_dir.exists() else []
+    if not found_clips:
+        raise FileNotFoundError(f"Chưa có file video Flow nào trong: {clips_dir}")
+
+    eff_aspect = aspect_ratio or str(flow_meta.get("aspect_ratio") or "9:16")
+    eff_sub_style = sub_style if sub_style is not None else str(flow_meta.get("sub_style") or "tiktok_white")
+    eff_font = sub_font_name or str(flow_meta.get("sub_font_name") or DEFAULT_SUBTITLE_FONT_NAME)
+    eff_font_sz = sub_font_size if sub_font_size is not None else flow_meta.get("sub_font_size")
+    eff_max_mb = float(max_mb if max_mb is not None else flow_meta.get("max_mb", 20.0))
+
+    blocks = flow_meta.get("blocks") or [
+        {"block_index": i + 1, "duration_sec": max(1.0, total_audio_sec / len(found_clips)), "base_visual": ""}
+        for i in range(len(found_clips))
+    ]
+    # Chia tổng thời lượng phủ kín đúng total_audio_sec
+    block_durs = [float(b.get("duration_sec", 4.0)) for b in blocks]
+    dur_sum = sum(block_durs) or 1.0
+    scale_d = total_audio_sec / dur_sum
+    block_durs = [max(0.8, d * scale_d) for d in block_durs]
+
+    ff = _get_ffmpeg_bin()
+    ar_norm = eff_aspect.strip().lower()
+    is_dual = ar_norm in ("both", "dual", "all", "9:16+16:9", "16:9+9:16")
+    target_ratios = ["9:16", "16:9"] if is_dual else [eff_aspect]
+    outputs_by_ratio: Dict[str, str] = {}
+    final_video: Optional[Path] = None
+
+    for idx_r, ratio_item in enumerate(target_ratios):
+        target_w, target_h = (1080, 1920) if ratio_item == "9:16" else (1920, 1080)
+        is_sec = is_dual and ratio_item == "16:9"
+        work_cuts = rd / ("cuts_flow_16x9" if is_sec else "cuts_flow")
+        work_cuts.mkdir(parents=True, exist_ok=True)
+        merged_name = "raw_visual_merged_16x9.mp4" if is_sec else "raw_visual_merged.mp4"
+        out_name = "final_master_16x9.mp4" if is_sec else "final_master.mp4"
+        ass_name = "subtitles_16x9.ass" if is_sec else "subtitles.ass"
+
+        cut_files: List[Path] = []
+        for b_idx, b_dur in enumerate(block_durs):
+            src_clip = found_clips[b_idx % len(found_clips)]
+            crop_x = _find_smart_crop_x_ratio(src_clip, 0.0, b_dur, target_w, target_h) if target_w < target_h else 0.5
+            vf = (
+                f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+                f"crop={target_w}:{target_h}:(iw-{target_w})*{crop_x:.3f}:(ih-{target_h})/2,"
+                f"setsar=1,fps={VIDEO_FPS}"
+            )
+            seg_out = work_cuts / f"flow_seg_{b_idx:03d}.mp4"
+            subprocess.run(
+                [
+                    ff, "-y", "-stream_loop", "-1", "-i", str(src_clip),
+                    "-t", f"{b_dur:.2f}", "-vf", vf,
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-an",
+                    str(seg_out),
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True,
+            )
+            cut_files.append(seg_out)
+
+        concat_txt = rd / ("concat_flow_16x9.txt" if is_sec else "concat_flow.txt")
+        concat_txt.write_text(
+            "\n".join(f"file '{p.resolve().as_posix()}'" for p in cut_files),
+            encoding="utf-8",
+        )
+        merged_path = rd / merged_name
+        subprocess.run(
+            [ff, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_txt), "-c", "copy", str(merged_path)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True,
+        )
+
+        rendered = render_final_master_video(
+            video_path=merged_path,
+            wav_path=wav_path,
+            sections=sections,
+            timings=timings,
+            run_dir=rd,
+            aspect_ratio=ratio_item,
+            sub_style=eff_sub_style,
+            sub_font_name=eff_font,
+            sub_font_size=eff_font_sz,
+            output_filename=out_name,
+            ass_filename=ass_name,
+            max_mb=eff_max_mb,
+        )
+        outputs_by_ratio[ratio_item] = str(rendered)
+        if idx_r == 0:
+            final_video = rendered
+
+    assert final_video is not None
+    post_info_path: Optional[Path] = None
+    try:
+        from graph.video_renderer import export_post_info
+        scenes_for_post = [{"narration_vn": _extract_narration(s)} for s in sections]
+        post_info_path = export_post_info(
+            run_dir=rd,
+            topic_title=str(script_data.get("title") or flow_meta.get("topic") or final_video.stem),
+            scenes=scenes_for_post,
+            total_audio_sec=total_audio_sec,
+            video_path=final_video,
+        )
+    except Exception:
+        post_info_path = None
+
+    print("\n" + "=" * 96)
+    print("✨ GOOGLE FLOW STUDIO HOÀN TẤT!")
+    print(f"🎬 Video thành phẩm : {final_video.resolve()}")
+    if len(outputs_by_ratio) > 1:
+        for rk, rp in outputs_by_ratio.items():
+            print(f"   ├─ Bản {rk:5s}     : {Path(rp).resolve()}")
+    if post_info_path:
+        print(f"📋 Caption & Hashtag: {post_info_path.resolve()}")
+    print("=" * 96)
+    return {
+        "final_master_video": str(final_video),
+        "outputs_by_ratio": outputs_by_ratio,
+        "post_info_path": str(post_info_path) if post_info_path else "",
+        "clips_used": [p.name for p in found_clips],
+    }

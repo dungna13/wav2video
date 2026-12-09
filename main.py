@@ -14,8 +14,8 @@ Chế độ Sách RAG & Đăng Hằng Ngày:
     python main.py --model myth_vs_reality "Bí ẩn văn minh Maya"
     python main.py --logs                      # xem checkpoint & error log gần nhất
 
-Chế độ (`--mode`): STICKMAN (người que 2D da trắng biểu cảm) | NO_HUMAN_BROLL | HUMAN_NO_LIPSYNC.
-Cờ `--stickman`: Bật chế độ hoạt hình người que vẽ tay 2D (Style 1 Light: nền sáng da trắng, có nét mặt biểu cảm vui nhộn).
+Chế độ (`--mode`): STORY_25D (hoạt hình 2.5D Low-Poly + Cutout) | NO_HUMAN_BROLL | HUMAN_NO_LIPSYNC.
+Cờ `--story25d`: Bật chế độ dựng phim hoạt hình kể chuyện 2.5D (Three.js + Playwright hoặc Blender `bpy`).
 Luồng: filter_context (RAG nếu có --book) -> intent_router -> prompt_architect (kịch bản + cảnh)
        -> prompt_scorer (kiểm tra cứng + LLM critic) -> media_generator -> visual_judge.
 """
@@ -67,8 +67,8 @@ def _parse_args(argv) -> Dict[str, Any]:
         "max_blocks": 2,
         "speed": 1.35,
         "voice": "vanthanhthu",  # MẶC ĐỊNH GIỌNG NAM KHOA HỌC VŨ TRỤ DỒN DẬP 1.35x CUỐN HÚT CHUẨN TIKTOK VANTHANHTHU09
-        "stickman": False,
-        "stickman_topics": False,
+        "story25d": False,
+        "engine": "threejs",  # "threejs" (Playwright+Three.js) | "blender" (Blender bpy headless) | "both"
         "clips": 4,  # MẶC ĐỊNH 4 CLIPS = 60s (4 clips x 15s) TỐI ƯU GOOGLE VEO VÀ TIẾT KIỆM CREDIT
         "broll": False,  # CHẾ ĐỘ B-ROLL FOOTAGE DÀI (1-10P) ZERO GRAPH LIBRARIES
         "duration": 3.0,  # THỜI LƯỢNG MỤC TIÊU TÍNH BẰNG PHÚT (MẶC ĐỊNH 3P, CÓ THỂ ĐẶT 5P, 10P)
@@ -120,10 +120,11 @@ def _parse_args(argv) -> Dict[str, Any]:
                 opts["max_mb"] = 20.0
         elif a in ("--no-compress",):
             opts["max_mb"] = 0.0
-        elif a in ("--stickman-topics", "--topics", "--historical-topics"):
-            opts["stickman_topics"] = True
-        elif a in ("--stickman", "-s", "--stickman-history"):
-            opts["stickman"] = True
+        elif a in ("--story25d", "--25d", "--whatif"):
+            opts["story25d"] = True
+        elif a in ("--engine", "--renderer"):
+            opts["engine"] = next(it, "threejs").strip().lower()
+            opts["story25d"] = True
         elif a in ("--clips", "-c"):
             try:
                 opts["clips"] = max(1, min(6, int(next(it, 4))))
@@ -150,7 +151,7 @@ def _parse_args(argv) -> Dict[str, Any]:
             opts["logs"] = True
         elif a in ("--flow-prep", "--flow"):
             opts["flow_prep"] = True
-        elif a == "--flow-render":
+        elif a in ("--flow-render", "--broll-flow-render"):
             opts["flow_render"] = next(it, "").strip()
             opts["flow_prep"] = False
         elif a in ("--clean", "--anti-ai", "--clean-video"):
@@ -299,53 +300,17 @@ def main():
         print_voices_table()
         return
 
-    if opts["stickman_topics"] or (opts["stickman"] and not opts["topic"]):
-        from graph.stickman_director import get_curated_stickman_topics
-        topics = get_curated_stickman_topics()
-        print("=" * 96)
-        print("📜 8 Ý TƯỞNG SỰ KIỆN LỊCH SỬ HOẠT HÌNH NGƯỜI QUE (HISTORICAL STICKMAN - STEP 1)")
-        print("=" * 96)
-        for t in topics:
-            print(f"[{t['id']}] {t['title'].upper()}")
-            print(f"    • Thời gian & Địa điểm : {t['date_place']}")
-            print(f"    • Tiền đề thực tế       : {t['premise']}")
-            print(f"    • Thị giác 2s mở đầu    : {t['opening_visual']}")
-            print(f"    • Mâu thuẫn chính       : {t['conflict']}")
-            print(f"    • Kết quả / Ý nghĩa     : {t['outcome']}")
-            print(f"    • Thời lượng & Độ khó   : {t['duration']} | {t['difficulty']}")
-            print("-" * 96)
-        print("\n💡 GỢI Ý CHẠY NGAY:")
-        print("  ./run.sh --stickman \"Trận Bạch Đằng 938: Bẫy cọc ngầm đánh tan quân Nam Hán\"")
-        print("  ./run.sh --stickman \"The 1814 London Beer Flood: Đại hồng thủy bia ở London\"")
-        print("=" * 96)
-        return
-
-    if opts["stickman"]:
-        from graph.stickman_director import generate_stickman_production_package
-        info = generate_stickman_production_package(
+    if opts["story25d"]:
+        from graph.story25d_director import run_story25d_pipeline
+        run_story25d_pipeline(
             topic=opts["topic"],
-            num_clips=opts["clips"],
-            language="vi",
+            engine=opts["engine"],
+            script_file=opts.get("script_file", ""),
             voice_name=opts["voice"],
             speed_rate=opts["speed"],
+            duration_min=opts["duration"],
+            max_mb=opts["max_mb"],
         )
-        print("\n" + "=" * 96)
-        print(f"✅ GÓI SẢN XUẤT STICKMAN LỊCH SỬ SẴN SÀNG: {opts['topic']} ({opts['clips']} CLIPS = {opts['clips']*10}S)")
-        print("=" * 96)
-        print(f" • File Gói Sản Xuất Markdown: {info['package_md_path']}")
-        print(f" • File Prompts Google Flow  : {info['prompts_txt_path']}")
-        print(f" • File Giọng Đọc + Nhạc BGM : {info['wav_path']}")
-        print(f" • Thư mục thả {opts['clips']} clip Flow   : {info['clips_dir']}")
-        print(f" • Lệnh dựng hoàn tất        : ./run.sh --flow-render \"{info['run_dir']}\"")
-        print("=" * 96)
-        print("\n📋 NỘI DUNG PROMPTS GOOGLE FLOW (COPY DÁN THẲNG VÀO FLOW):")
-        print("-" * 96)
-        try:
-            with open(info['prompts_txt_path'], 'r', encoding='utf-8') as pf:
-                print(pf.read())
-        except Exception as pe:
-            print(f"[Không thể đọc file prompts: {pe}]")
-        print("-" * 96)
         return
 
     if opts["broll"] or opts["footage"] or opts["audio"]:
@@ -383,6 +348,24 @@ def main():
             print("💡 Sau khi tạo giọng và tải file mp3 về máy, chỉ cần chạy lệnh:")
             print(f"   ./run.sh --broll \"{topic_input}\" --audio /duong/dan/file_audio.mp3")
             print("=" * 96)
+            return
+
+        if opts.get("flow_prep"):
+            from graph.broll_director import prepare_broll_flow_prompts
+            prepare_broll_flow_prompts(
+                topic=topic_input,
+                duration_mins=opts["duration"],
+                voice=opts["voice"],
+                speed=opts["speed"],
+                aspect_ratio=opts["aspect"],
+                sub_style=opts["sub_style"],
+                sub_font_name=opts.get("sub_font") or "Arial",
+                sub_font_size=opts.get("sub_font_size") or None,
+                block_sec=opts.get("block_sec", 8.0),
+                script_file=opts.get("script_file") or None,
+                max_mb=opts.get("max_mb", 20.0),
+                bgm_mode=opts.get("bgm_mode", "synth"),
+            )
             return
 
         run_broll_pipeline(
@@ -425,6 +408,24 @@ def main():
         return
 
     if opts["flow_render"]:
+        rd_flow = Path(opts["flow_render"])
+        fm_file = rd_flow / "flow_manifest.json"
+        if fm_file.exists():
+            try:
+                import json as _json
+                if _json.loads(fm_file.read_text(encoding="utf-8")).get("mode") == "broll_flow":
+                    from graph.broll_director import render_broll_flow_clips
+                    render_broll_flow_clips(
+                        run_dir=rd_flow,
+                        aspect_ratio=opts["aspect"] if "--aspect" in sys.argv or "--dual" in sys.argv else None,
+                        sub_style=opts["sub_style"] if "--sub-style" in sys.argv else None,
+                        sub_font_name=opts.get("sub_font") or None,
+                        sub_font_size=opts.get("sub_font_size") or None,
+                        max_mb=opts.get("max_mb", 20.0),
+                    )
+                    return
+            except Exception:
+                pass
         res = render_from_flow_clips(
             run_dir=Path(opts["flow_render"]),
             clips_dir=Path(opts["clips_dir"]) if opts["clips_dir"] else None,

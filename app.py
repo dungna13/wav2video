@@ -9,6 +9,7 @@ import os
 import platform
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -156,6 +157,43 @@ def build_cli_command(cfg: Dict[str, object]) -> List[str]:
         cmd.extend(["--footage", footage])
     if script_file:
         cmd.extend(["--script-file", script_file])
+    return cmd
+
+
+def build_flow_prep_command(cfg: Dict[str, object]) -> List[str]:
+    """Tạo lệnh Bước 1 Google Flow: sinh kịch bản + audio sạch + file flow_prompts.txt."""
+    cmd = build_cli_command(cfg)
+    cmd.append("--flow")
+    return cmd
+
+
+def build_flow_render_command(flow_run_dir: str, cfg: Dict[str, object]) -> List[str]:
+    """Tạo lệnh Bước 2 Google Flow: ghép các clip đã upload vào flow_clips/ thành video hoàn chỉnh."""
+    aspect = str(cfg.get("aspect") or "9:16").strip()
+    sub_style = str(cfg.get("sub_style") or "tiktok_white").strip()
+    max_mb = str(cfg.get("max_mb", "20.0")).strip()
+    sub_font = str(cfg.get("sub_font") or "").strip()
+    try:
+        sub_font_size = int(cfg.get("sub_font_size") or 0)
+    except (TypeError, ValueError):
+        sub_font_size = 0
+
+    cmd = [
+        sys.executable,
+        str(BASE_DIR / "main.py"),
+        "--broll-flow-render",
+        str(flow_run_dir).strip(),
+        "--aspect",
+        aspect,
+        "--sub-style",
+        sub_style,
+        "--max-mb",
+        max_mb,
+    ]
+    if sub_font:
+        cmd.extend(["--sub-font", sub_font])
+    if sub_font_size > 0:
+        cmd.extend(["--sub-font-size", str(sub_font_size)])
     return cmd
 
 
@@ -431,25 +469,17 @@ def run_gui_app() -> None:
         progress_lbl_var.set(f"{progress_state['label']} — {int(round(cur_pct))}%")
         root.after(200, poll_logs)
 
-    def start_render() -> None:
+    def _launch_subprocess(cmd: List[str], start_msg: str) -> None:
         if proc_ref["proc"] is not None:
             return
-        if not gemini_var.get().strip():
-            messagebox.showwarning("Thiếu API Key", "Vui lòng nhập Gemini API Key trước khi tạo video!")
-            return
-        cfg = save_all()
-        if not cfg["topic"] and not cfg["script_file"]:
-            messagebox.showwarning("Thiếu nội dung", "Vui lòng nhập Chủ đề / Prompt hoặc chọn file kịch bản JSON!")
-            return
-
-        cmd = build_cli_command(cfg)
         log_box.configure(state=tk.NORMAL)
         log_box.delete("1.0", tk.END)
         log_box.configure(state=tk.DISABLED)
-        append_log("🚀 Đang khởi chạy quy trình tạo video...\n")
-        append_log(f"📌 Chủ đề: {cfg['topic']}\n\n")
+        append_log(start_msg)
 
         run_btn.configure(state=tk.DISABLED)
+        flow_prep_btn.configure(state=tk.DISABLED)
+        flow_render_btn.configure(state=tk.DISABLED)
         stop_btn.configure(state=tk.NORMAL)
         play_btn.configure(state=tk.DISABLED)
         last_video_ref["path"] = None
@@ -478,6 +508,10 @@ def run_gui_app() -> None:
                 assert proc.stdout is not None
                 for line in proc.stdout:
                     log_queue.put(line)
+                    m_flow = re.search(r"FLOW_RUN_DIR=(.+)", line)
+                    if m_flow:
+                        fdir = m_flow.group(1).strip()
+                        root.after(0, lambda d=fdir: (flow_dir_var.set(d), _refresh_flow_clips_count()))
                     m_vid = re.search(r"(?:Video thành phẩm\s*:|MASTER VIDEO ĐÃ HOÀN TẤT\s*:)\s*(.+?\.mp4)", line)
                     if m_vid:
                         cand = Path(m_vid.group(1).strip())
@@ -500,12 +534,58 @@ def run_gui_app() -> None:
                     0,
                     lambda: (
                         run_btn.configure(state=tk.NORMAL),
+                        flow_prep_btn.configure(state=tk.NORMAL),
+                        flow_render_btn.configure(state=tk.NORMAL),
                         stop_btn.configure(state=tk.DISABLED),
                         play_btn.configure(state=tk.NORMAL if has_vid else tk.DISABLED),
+                        _refresh_flow_clips_count(),
                     ),
                 )
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def start_render() -> None:
+        if proc_ref["proc"] is not None:
+            return
+        if not gemini_var.get().strip():
+            messagebox.showwarning("Thiếu API Key", "Vui lòng nhập Gemini API Key trước khi tạo video!")
+            return
+        cfg = save_all()
+        if not cfg["topic"] and not cfg["script_file"]:
+            messagebox.showwarning("Thiếu nội dung", "Vui lòng nhập Chủ đề / Prompt hoặc chọn file kịch bản JSON!")
+            return
+        _launch_subprocess(
+            build_cli_command(cfg),
+            f"🚀 Đang khởi chạy quy trình Auto B-Roll...\n📌 Chủ đề: {cfg['topic']}\n\n",
+        )
+
+    def start_flow_prep() -> None:
+        if proc_ref["proc"] is not None:
+            return
+        if not gemini_var.get().strip():
+            messagebox.showwarning("Thiếu API Key", "Vui lòng nhập Gemini API Key trước khi tạo Prompt Flow!")
+            return
+        cfg = save_all()
+        if not cfg["topic"] and not cfg["script_file"]:
+            messagebox.showwarning("Thiếu nội dung", "Vui lòng nhập Chủ đề / Prompt hoặc chọn file kịch bản JSON!")
+            return
+        _launch_subprocess(
+            build_flow_prep_command(cfg),
+            f"✨ Bước 1 Google Flow: Đang tạo Kịch bản + Audio + Prompt...\n📌 Chủ đề: {cfg['topic']}\n\n",
+        )
+
+    def start_flow_render() -> None:
+        if proc_ref["proc"] is not None:
+            return
+        fdir = flow_dir_var.get().strip()
+        if not fdir or not Path(fdir).exists():
+            messagebox.showwarning("Chưa có thư mục Flow", "Hãy chạy Bước 1 (Tạo Prompt Flow) hoặc chọn thư mục dự án Flow trước!")
+            return
+        cfg = save_all()
+        _launch_subprocess(
+            build_flow_render_command(fdir, cfg),
+            f"🎞️ Bước 2 Google Flow: Đang ghép clip trong {Path(fdir).name}/flow_clips/...\n\n",
+        )
 
     def stop_render() -> None:
         proc = proc_ref.get("proc")
@@ -531,8 +611,83 @@ def run_gui_app() -> None:
     play_btn.pack(side=tk.RIGHT, padx=(8, 0))
     ttk.Button(btn_frame, text="📂 Mở thư mục Video", command=lambda: open_folder(WORKSPACE_DIR)).pack(side=tk.RIGHT)
 
+    # 4b. Google Flow Studio (2 Bước: Tạo Prompt -> Upload Video từ Flow & Ghép)
+    flow_frame = ttk.LabelFrame(main_frame, text="4. Google Flow Studio (Tạo Prompt -> Upload Video Flow & Ghép)", padding=8)
+    flow_frame.pack(fill=tk.X, pady=(0, 8))
+
+    flow_dir_var = tk.StringVar(value="")
+    flow_clips_lbl_var = tk.StringVar(value="Chưa chọn thư mục Flow")
+
+    def _refresh_flow_clips_count() -> None:
+        fd = flow_dir_var.get().strip()
+        if not fd:
+            flow_clips_lbl_var.set("Chưa chọn thư mục Flow")
+            return
+        cdir = Path(fd) / "flow_clips"
+        if not cdir.exists():
+            flow_clips_lbl_var.set("Đã tạo dự án — 0 clip trong flow_clips/")
+            return
+        cnt = len([p for p in cdir.iterdir() if p.is_file() and p.suffix.lower() in (".mp4", ".mov", ".mkv", ".webm")])
+        flow_clips_lbl_var.set(f"Đã nạp: {cnt} clip trong flow_clips/")
+
+    def browse_flow_dir() -> None:
+        p = filedialog.askdirectory(title="Chọn thư mục dự án Flow (workspace/flow_*)", initialdir=str(WORKSPACE_DIR))
+        if p:
+            flow_dir_var.set(p)
+            _refresh_flow_clips_count()
+
+    def upload_flow_clips() -> None:
+        fd = flow_dir_var.get().strip()
+        if not fd:
+            messagebox.showwarning("Chưa có dự án Flow", "Hãy bấm '1. Tạo Prompt Flow + Audio' hoặc chọn thư mục Flow trước!")
+            return
+        files = filedialog.askopenfilenames(
+            title="Chọn các video .mp4 đã tải từ Google Flow",
+            filetypes=[("Video files", "*.mp4 *.mov *.mkv *.webm"), ("All files", "*.*")],
+        )
+        if not files:
+            return
+        cdir = Path(fd) / "flow_clips"
+        cdir.mkdir(parents=True, exist_ok=True)
+        for fp in files:
+            src_p = Path(fp)
+            shutil.copy2(src_p, cdir / src_p.name)
+        _refresh_flow_clips_count()
+        append_log(f"📁 Đã upload {len(files)} video từ Google Flow vào {cdir}\n")
+
+    def view_or_copy_flow_prompts() -> None:
+        fd = flow_dir_var.get().strip()
+        pf = Path(fd) / "flow_prompts.txt" if fd else None
+        if pf is None or not pf.exists():
+            messagebox.showinfo("Chưa có Prompt", "Hãy chạy Bước 1 'Tạo Prompt Flow + Audio' trước để sinh file flow_prompts.txt.")
+            return
+        txt = pf.read_text(encoding="utf-8")
+        try:
+            root.clipboard_clear()
+            root.clipboard_append(txt)
+            append_log("📋 Đã copy toàn bộ flow_prompts.txt vào Clipboard!\n")
+        except Exception:
+            pass
+        open_folder(pf)
+
+    frow1 = ttk.Frame(flow_frame)
+    frow1.pack(fill=tk.X, pady=(0, 6))
+    ttk.Label(frow1, text="Thư mục Flow:").pack(side=tk.LEFT, padx=(0, 6))
+    ttk.Entry(frow1, textvariable=flow_dir_var).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+    ttk.Button(frow1, text="Chọn...", command=browse_flow_dir).pack(side=tk.LEFT)
+
+    frow2 = ttk.Frame(flow_frame)
+    frow2.pack(fill=tk.X)
+    flow_prep_btn = ttk.Button(frow2, text="✨ 1. Tạo Prompt Flow + Audio", command=start_flow_prep)
+    flow_prep_btn.pack(side=tk.LEFT, padx=(0, 6))
+    ttk.Button(frow2, text="📋 Xem / Copy Prompt", command=view_or_copy_flow_prompts).pack(side=tk.LEFT, padx=(0, 6))
+    ttk.Button(frow2, text="📁 Upload Video Flow (.mp4)...", command=upload_flow_clips).pack(side=tk.LEFT, padx=(0, 6))
+    flow_render_btn = ttk.Button(frow2, text="🎞️ 2. Ghép Clip Flow -> Video", command=start_flow_render)
+    flow_render_btn.pack(side=tk.LEFT, padx=(0, 8))
+    ttk.Label(frow2, textvariable=flow_clips_lbl_var, foreground="#0369a1").pack(side=tk.LEFT)
+
     # 5. Progress Bar & Log Output Frame
-    log_frame = ttk.LabelFrame(main_frame, text="4. Tiến trình & Nhật ký trực tiếp", padding=8)
+    log_frame = ttk.LabelFrame(main_frame, text="5. Tiến trình & Nhật ký trực tiếp", padding=8)
     log_frame.pack(fill=tk.BOTH, expand=True)
 
     prog_row = ttk.Frame(log_frame)
