@@ -792,24 +792,106 @@ def _read_flow_dir_state(flow_dir: str) -> tuple:
     return (prompts_txt, clips_txt, post_txt, vid_path)
 
 
+def _parse_flow_prompt_blocks(prompts_txt: str) -> List[Dict[str, str]]:
+    """Tách flow_prompts.txt thành từng card Prompt để người dùng bấm Copy từng cái."""
+    text = (prompts_txt or "").strip()
+    if not text:
+        return []
+    blocks: List[Dict[str, str]] = []
+    # Tách theo dòng bắt đầu bằng [Prompt / === / Block / Cảnh
+    chunks = re.split(r"\n(?=(?:\[?(?:Prompt|Cảnh|Block)\s*#?\d+|={3,}))", text)
+    for idx, ch in enumerate(chunks, 1):
+        c = ch.strip().strip("=").strip()
+        if not c:
+            continue
+        lines = c.splitlines()
+        first = lines[0].strip()
+        if len(lines) > 1 and (first.startswith("[") or first.lower().startswith(("prompt", "block", "cảnh"))):
+            blocks.append({"title": first.strip("[] "), "text": "\n".join(lines[1:]).strip()})
+        else:
+            blocks.append({"title": f"Prompt #{idx}", "text": c})
+    return blocks or [{"title": "Prompt #1", "text": text}]
+
+
+def _build_flow_state_payload(flow_dir: str) -> Dict[str, object]:
+    """Tạo JSON state đầy đủ cho Web Studio UI."""
+    all_dirs = _list_flow_run_dirs()
+    chosen = str(flow_dir or "").strip() or (all_dirs[0] if all_dirs else "")
+    if not chosen:
+        return {
+            "flow_dir": "",
+            "flow_dirs": all_dirs,
+            "prompts_raw": "",
+            "prompts_blocks": [],
+            "clips": [],
+            "post_info": "",
+            "video_url": None,
+            "video_name": None,
+        }
+    p = Path(chosen)
+    prompts_raw = ""
+    pf = p / "flow_prompts.txt"
+    if pf.exists():
+        prompts_raw = pf.read_text(encoding="utf-8", errors="ignore")
+    clips_dir = p / "flow_clips"
+    clips: List[Dict[str, object]] = []
+    if clips_dir.exists():
+        for f in sorted(clips_dir.iterdir(), key=lambda x: x.name):
+            if f.is_file() and f.suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"}:
+                clips.append({"name": f.name, "size_mb": round(f.stat().st_size / (1024 * 1024), 2)})
+    post_info = ""
+    post_f = p / "post_info.txt"
+    if post_f.exists():
+        post_info = post_f.read_text(encoding="utf-8", errors="ignore")
+    video_url = None
+    video_name = None
+    for cand_name in ("final_master.mp4", "final_master_16x9.mp4"):
+        cand = p / cand_name
+        if cand.exists():
+            from urllib.parse import quote
+            video_url = f"/api/video?flow_dir={quote(str(p))}&name={quote(cand_name)}"
+            video_name = cand_name
+            break
+    return {
+        "flow_dir": str(p),
+        "flow_dirs": all_dirs,
+        "prompts_raw": prompts_raw,
+        "prompts_blocks": _parse_flow_prompt_blocks(prompts_raw),
+        "clips": clips,
+        "post_info": post_info,
+        "video_url": video_url,
+        "video_name": video_name,
+    }
+
+
+def _copy_paths_to_flow_clips(paths: List[Path], flow_dir: str) -> int:
+    fd = str(flow_dir or "").strip()
+    if not fd:
+        return 0
+    clips_dir = Path(fd) / "flow_clips"
+    clips_dir.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    for src in paths:
+        if src.exists() and src.is_file():
+            dst = clips_dir / src.name
+            if src.resolve() != dst.resolve():
+                shutil.copy2(src, dst)
+            copied += 1
+    return copied
+
+
 def run_web_ui(server_port: int = 7860, open_browser: bool = True) -> None:
-    """Chạy giao diện Web Studio bằng Gradio (không cần python3-tk / sudo)."""
-    import gradio as gr
+    """Chạy giao diện Web Studio tùy chỉnh (FastAPI + HTML/CSS/JS Dark Pro, không cần Gradio/Tk)."""
+    import threading
+    import webbrowser
+    import uvicorn
+    from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+    from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 
-    env_data = load_env_dict()
-    cfg = load_app_config()
-    cur_key = env_data.get("GEMINI_API_KEY", "")
-    if cur_key == "YOUR_GEMINI_API_KEY_HERE":
-        cur_key = ""
+    app = FastAPI(title="wav2video — Google Flow Studio")
+    index_path = BASE_DIR / "web" / "index.html"
 
-    voice_choices = [(label, val) for val, label in VOICE_OPTIONS]
-    aspect_choices = [(label, val) for val, label in ASPECT_OPTIONS]
-    sub_choices = [(label, val) for val, label in SUB_OPTIONS]
-    flow_dirs = _list_flow_run_dirs()
-    default_flow_dir = flow_dirs[0] if flow_dirs else ""
-    init_prompts, init_clips, init_post, init_vid = _read_flow_dir_state(default_flow_dir)
-
-    def _stream_subprocess(cmd: List[str], gemini_key: str):
+    def _sse_stream(cmd: List[str], gemini_key: str):
         env = os.environ.copy()
         env["PYTHONPATH"] = f"{BASE_DIR}{os.pathsep}{env.get('PYTHONPATH', '')}"
         env["PYTHONIOENCODING"] = "utf-8"
@@ -826,427 +908,151 @@ def run_web_ui(server_port: int = 7860, open_browser: bool = True) -> None:
             errors="replace",
             bufsize=1,
         )
-        lines: List[str] = []
         detected_dir = ""
         assert proc.stdout is not None
         for line in proc.stdout:
-            lines.append(line.rstrip("\n"))
-            m_flow = re.search(r"FLOW_RUN_DIR=(.+)", line)
+            clean_line = line.rstrip("\n")
+            m_flow = re.search(r"FLOW_RUN_DIR=(.+)", clean_line)
             if m_flow:
                 detected_dir = m_flow.group(1).strip()
-            yield "\n".join(lines[-120:]), detected_dir, None
+            yield f"data: {json.dumps({'type': 'log', 'line': clean_line}, ensure_ascii=False)}\n\n"
         code = proc.wait()
-        lines.append("\n✅ HOÀN TẤT!" if code == 0 else f"\n⚠️ Tiến trình dừng với mã lỗi: {code}")
-        yield "\n".join(lines[-120:]), detected_dir, code
+        yield f"data: {json.dumps({'type': 'done', 'code': code, 'flow_dir': detected_dir}, ensure_ascii=False)}\n\n"
 
-    def on_run_step1(
-        gemini_key,
-        topic,
-        duration_mins,
-        flow_block_secs,
-        voice,
-        aspect,
-        bgm_mode,
-        sub_style,
-        sub_font,
-        sub_font_size,
-        max_mb,
-    ):
-        key = str(gemini_key or "").strip()
+    @app.get("/", response_class=HTMLResponse)
+    def serve_index():
+        return index_path.read_text(encoding="utf-8")
+
+    @app.get("/api/init")
+    def api_init():
+        env_data = load_env_dict()
+        cur_key = env_data.get("GEMINI_API_KEY", "")
+        if cur_key == "YOUR_GEMINI_API_KEY_HERE":
+            cur_key = ""
+        dl_dir = Path.home() / "Downloads"
+        return {
+            "gemini_key": cur_key,
+            "config": load_app_config(),
+            "flow_dirs": _list_flow_run_dirs(),
+            "default_downloads": str(dl_dir if dl_dir.exists() else Path.home()),
+        }
+
+    @app.get("/api/flow-state")
+    def api_flow_state(flow_dir: str = ""):
+        return _build_flow_state_payload(flow_dir)
+
+    @app.post("/api/step1")
+    async def api_step1(request: Request):
+        body = await request.json()
+        key = str(body.get("gemini_key") or "").strip()
         if not key:
-            yield "⚠️ Vui lòng nhập Gemini API Key trước khi chạy!", gr.update(), "", "", ""
-            return
+            async def err_gen():
+                yield f"data: {json.dumps({'type': 'error', 'message': 'Vui lòng nhập Gemini API Key trước khi chạy!'}, ensure_ascii=False)}\n\n"
+            return StreamingResponse(err_gen(), media_type="text/event-stream")
         save_env_keys({"GEMINI_API_KEY": key})
         new_cfg = {
-            "topic": str(topic or "").strip() or "Bí mật lăng mộ Tần Thủy Hoàng",
-            "duration_mins": float(duration_mins or 3.0),
-            "voice": str(voice or "vanthanhthu"),
-            "aspect": str(aspect or "9:16"),
-            "sub_style": str(sub_style or "tiktok_white"),
-            "sub_font": str(sub_font or "").strip(),
-            "sub_font_size": int(sub_font_size or 0),
-            "max_mb": float(max_mb or 20.0),
+            "topic": str(body.get("topic") or "").strip() or "Bí mật lăng mộ Tần Thủy Hoàng",
+            "duration_mins": float(body.get("duration_mins") or 3.0),
+            "voice": str(body.get("voice") or "vanthanhthu"),
+            "aspect": str(body.get("aspect") or "9:16"),
+            "sub_style": str(body.get("sub_style") or "tiktok_white"),
+            "sub_font": str(body.get("sub_font") or "").strip(),
+            "sub_font_size": int(body.get("sub_font_size") or 0),
+            "max_mb": float(body.get("max_mb") or 20.0),
             "footage": "",
             "script_file": "",
         }
         save_app_config(new_cfg)
         cmd = build_flow_prep_command(new_cfg)
-        if str(flow_block_secs or "").strip():
-            cmd.extend(["--flow-block", str(flow_block_secs).strip()])
-        if str(bgm_mode or "").strip():
-            cmd.extend(["--bgm", str(bgm_mode).strip()])
+        if str(body.get("flow_block") or "").strip():
+            cmd.extend(["--flow-block", str(body.get("flow_block")).strip()])
+        if str(body.get("bgm_mode") or "").strip():
+            cmd.extend(["--bgm", str(body.get("bgm_mode")).strip()])
+        return StreamingResponse(_sse_stream(cmd, key), media_type="text/event-stream")
 
-        final_dir = ""
-        for log_txt, detected_dir, code in _stream_subprocess(cmd, key):
-            if detected_dir:
-                final_dir = detected_dir
-            if code is None:
-                yield log_txt, gr.update(), gr.update(), gr.update(), gr.update()
-            else:
-                all_dirs = _list_flow_run_dirs()
-                chosen = final_dir or (all_dirs[0] if all_dirs else "")
-                p_txt, c_txt, post_txt, _ = _read_flow_dir_state(chosen)
-                yield (
-                    log_txt,
-                    gr.update(choices=all_dirs, value=chosen),
-                    p_txt,
-                    c_txt,
-                    post_txt,
-                )
-
-    def on_refresh_dir(flow_dir):
-        all_dirs = _list_flow_run_dirs()
-        chosen = str(flow_dir or "").strip() or (all_dirs[0] if all_dirs else "")
-        p_txt, c_txt, post_txt, vid = _read_flow_dir_state(chosen)
-        return gr.update(choices=all_dirs, value=chosen), p_txt, c_txt, post_txt, vid
-
-    def _copy_paths_to_flow_clips(paths: List[Path], flow_dir: str) -> int:
+    @app.post("/api/upload-clips")
+    async def api_upload_clips(flow_dir: str = Form(...), files: List[UploadFile] = File(...)):
         fd = str(flow_dir or "").strip()
         if not fd:
-            return 0
+            raise HTTPException(status_code=400, detail="Missing flow_dir")
         clips_dir = Path(fd) / "flow_clips"
         clips_dir.mkdir(parents=True, exist_ok=True)
-        copied = 0
-        for src in paths:
-            if src.exists() and src.is_file():
-                dst = clips_dir / src.name
-                if src.resolve() != dst.resolve():
-                    shutil.copy2(src, dst)
-                copied += 1
-        return copied
+        for uf in files:
+            fname = Path(uf.filename or "clip.mp4").name
+            dst = clips_dir / fname
+            with open(dst, "wb") as out_f:
+                shutil.copyfileobj(uf.file, out_f)
+        return JSONResponse(_build_flow_state_payload(fd))
 
-    def on_scan_source_dir(source_dir):
-        sd = Path(str(source_dir or "").strip()).expanduser()
+    @app.post("/api/scan-folder")
+    async def api_scan_folder(request: Request):
+        body = await request.json()
+        sd = Path(str(body.get("source_dir") or "").strip()).expanduser()
         if not sd.exists() or not sd.is_dir():
-            return gr.update(choices=[], value=[]), f"⚠️ Không tìm thấy thư mục: {sd}"
+            return {"files": [], "error": f"Không tìm thấy thư mục: {sd}"}
         vids = sorted(
             [f for f in sd.iterdir() if f.is_file() and f.suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"}],
             key=lambda p: p.stat().st_mtime,
             reverse=True,
         )
-        if not vids:
-            return gr.update(choices=[], value=[]), f"Không có file video (.mp4/.mov/.mkv/.webm) trong {sd}"
-        choices = [(f"{v.name} ({v.stat().st_size / (1024 * 1024):.1f} MB)", str(v)) for v in vids]
-        return gr.update(choices=choices, value=[]), f"✅ Tìm thấy {len(vids)} video trong {sd}. Hãy tick chọn các clip bạn muốn dùng rồi bấm Chuyển hoặc Ghép luôn!"
+        return {
+            "files": [{"path": str(v), "name": v.name, "size_mb": round(v.stat().st_size / (1024 * 1024), 2)} for v in vids],
+            "error": "" if vids else f"Không có file video (.mp4/.mov/.mkv/.webm) trong {sd}",
+        }
 
-    def on_select_all_scanned(source_dir):
-        sd = Path(str(source_dir or "").strip()).expanduser()
-        if not sd.exists() or not sd.is_dir():
-            return gr.update()
-        vids = sorted(
-            [f for f in sd.iterdir() if f.is_file() and f.suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"}],
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        return gr.update(value=[str(v) for v in vids])
-
-    def on_import_selected_from_dir(selected_paths, flow_dir):
-        fd = str(flow_dir or "").strip()
-        if not fd:
-            return "⚠️ Hãy chọn hoặc tạo Thư mục Flow Run ở Bước 1 trước!"
-        paths = [Path(p) for p in (selected_paths or [])]
-        if paths:
+    @app.post("/api/import-clips")
+    async def api_import_clips(request: Request):
+        body = await request.json()
+        fd = str(body.get("flow_dir") or "").strip()
+        paths = [Path(p) for p in (body.get("paths") or [])]
+        if fd and paths:
             _copy_paths_to_flow_clips(paths, fd)
-        _, c_txt, _, _ = _read_flow_dir_state(fd)
-        return c_txt
+        return _build_flow_state_payload(fd)
 
-    def on_upload_clips(files, flow_dir):
-        fd = str(flow_dir or "").strip()
-        if not fd:
-            return "⚠️ Hãy chọn hoặc tạo Thư mục Flow Run ở Bước 1 trước khi upload clip."
-        if files:
-            paths = [Path(f if isinstance(f, str) else getattr(f, "name", str(f))) for f in files]
-            _copy_paths_to_flow_clips(paths, fd)
-        _, c_txt, _, _ = _read_flow_dir_state(fd)
-        return c_txt
-
-    def on_clear_clips(flow_dir):
-        fd = str(flow_dir or "").strip()
-        if not fd:
-            return "Chưa chọn thư mục Flow Run."
-        clips_dir = Path(fd) / "flow_clips"
-        if clips_dir.exists():
+    @app.post("/api/clear-clips")
+    async def api_clear_clips(request: Request):
+        body = await request.json()
+        fd = str(body.get("flow_dir") or "").strip()
+        clips_dir = Path(fd) / "flow_clips" if fd else None
+        if clips_dir and clips_dir.exists():
             for f in clips_dir.iterdir():
                 if f.is_file():
                     f.unlink()
-        _, c_txt, _, _ = _read_flow_dir_state(fd)
-        return c_txt
+        return _build_flow_state_payload(fd)
 
-    def on_render_step2(gemini_key, flow_dir, uploaded_files, selected_dir_files, aspect, sub_style, sub_font, sub_font_size, max_mb):
-        fd = str(flow_dir or "").strip()
+    @app.post("/api/step2")
+    async def api_step2(request: Request):
+        body = await request.json()
+        fd = str(body.get("flow_dir") or "").strip()
         if not fd or not Path(fd).exists():
-            yield "⚠️ Thư mục Flow Run không hợp lệ. Hãy chạy Bước 1 trước!", None, "", gr.update()
-            return
-        # Tự động chuyển mọi file đã upload hoặc đã tick chọn từ thư mục ngoài vào flow_clips/ trước khi ghép
-        auto_paths: List[Path] = []
-        for f in (uploaded_files or []):
-            auto_paths.append(Path(f if isinstance(f, str) else getattr(f, "name", str(f))))
-        for p in (selected_dir_files or []):
-            auto_paths.append(Path(p))
-        if auto_paths:
-            _copy_paths_to_flow_clips(auto_paths, fd)
-        _, c_txt, _, _ = _read_flow_dir_state(fd)
-
+            async def err_gen():
+                yield f"data: {json.dumps({'type': 'error', 'message': 'Thư mục Flow Run không hợp lệ. Hãy chạy Bước 1 trước!'}, ensure_ascii=False)}\n\n"
+            return StreamingResponse(err_gen(), media_type="text/event-stream")
+        pending = [Path(p) for p in (body.get("pending_paths") or [])]
+        if pending:
+            _copy_paths_to_flow_clips(pending, fd)
         render_cfg = {
-            "aspect": str(aspect or "9:16"),
-            "sub_style": str(sub_style or "tiktok_white"),
-            "sub_font": str(sub_font or "").strip(),
-            "sub_font_size": int(sub_font_size or 0),
-            "max_mb": float(max_mb or 20.0),
+            "aspect": str(body.get("aspect") or "9:16"),
+            "sub_style": str(body.get("sub_style") or "tiktok_white"),
+            "sub_font": str(body.get("sub_font") or "").strip(),
+            "sub_font_size": int(body.get("sub_font_size") or 0),
+            "max_mb": float(body.get("max_mb") or 20.0),
         }
         cmd = build_flow_render_command(fd, render_cfg)
-        for log_txt, _, code in _stream_subprocess(cmd, str(gemini_key or "")):
-            if code is None:
-                yield log_txt, None, gr.update(), c_txt
-            else:
-                _, c_txt_after, post_txt, vid = _read_flow_dir_state(fd)
-                yield log_txt, vid, post_txt, c_txt_after
+        return StreamingResponse(_sse_stream(cmd, str(body.get("gemini_key") or "")), media_type="text/event-stream")
 
-    studio_css = """
-    :root, .dark, .gradio-container {
-        --body-background-fill: #09090b !important;
-        --background-fill-primary: #111116 !important;
-        --background-fill-secondary: #18181f !important;
-        --block-background-fill: #111116 !important;
-        --block-border-color: #27272a !important;
-        --block-label-background-fill: #18181f !important;
-        --block-label-text-color: #a1a1aa !important;
-        --block-title-text-color: #f4f4f5 !important;
-        --body-text-color: #f4f4f5 !important;
-        --body-text-color-subdued: #a1a1aa !important;
-        --border-color-primary: #27272a !important;
-        --border-color-accent: #3b82f6 !important;
-        --input-background-fill: #18181f !important;
-        --input-border-color: #2e2e38 !important;
-        --input-placeholder-color: #71717a !important;
-        --button-secondary-background-fill: #1f1f27 !important;
-        --button-secondary-background-fill-hover: #272732 !important;
-        --button-secondary-border-color: #32323e !important;
-        --button-secondary-text-color: #f4f4f5 !important;
-        --color-accent: #3b82f6 !important;
-    }
-    html, body, .gradio-container {
-        background: #09090b !important; color: #f4f4f5 !important;
-        max-width: 1320px !important; margin: 0 auto !important;
-        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
-    }
-    .saas-topbar {
-        display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
-        background: #111116; border: 1px solid #27272a; border-radius: 14px;
-        padding: 14px 20px; margin-bottom: 14px;
-    }
-    .saas-brand { display: flex; align-items: center; gap: 12px; }
-    .saas-logo {
-        background: #18181f; border: 1px solid #3b82f6;
-        color: #60a5fa; font-weight: 800; font-size: 12.5px; padding: 6px 11px;
-        border-radius: 8px; letter-spacing: 0.4px;
-    }
-    .saas-title { font-size: 17px; font-weight: 700; color: #fafafa !important; margin: 0; }
-    .saas-sub { font-size: 12.5px; color: #a1a1aa !important; margin: 0; }
-    .saas-steps { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .step-pill {
-        background: #18181f; color: #d4d4d8; border: 1px solid #27272a;
-        font-size: 12px; font-weight: 600; padding: 5px 12px; border-radius: 999px;
-    }
-    .step-pill b { color: #38bdf8; }
-    .saas-card {
-        background: #111116 !important; border: 1px solid #27272a !important;
-        border-radius: 14px !important; padding: 14px 16px !important;
-        margin-bottom: 12px !important;
-    }
-    .saas-card h4, .saas-card p, .saas-card span, .saas-card label {
-        color: #e4e4e7 !important;
-    }
-    .primary-cta button {
-        background: #2563eb !important; border: 1px solid #3b82f6 !important;
-        color: #ffffff !important; font-weight: 600 !important; font-size: 14px !important;
-        min-height: 44px !important; border-radius: 10px !important;
-        transition: all 0.15s ease !important;
-    }
-    .primary-cta button:hover { background: #1d4ed8 !important; }
-    .emerald-cta button {
-        background: #059669 !important; border: 1px solid #10b981 !important;
-        color: #ffffff !important; font-weight: 600 !important; font-size: 14px !important;
-        min-height: 44px !important; border-radius: 10px !important;
-        transition: all 0.15s ease !important;
-    }
-    .emerald-cta button:hover { background: #047857 !important; }
-    .dark-log textarea {
-        background: #050507 !important; color: #34d399 !important;
-        border: 1px solid #27272a !important;
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
-        font-size: 12px !important; border-radius: 10px !important;
-    }
-    """
+    @app.get("/api/video")
+    def api_video(flow_dir: str, name: str):
+        p = Path(flow_dir) / Path(name).name
+        if not p.exists() or not p.is_file():
+            raise HTTPException(status_code=404, detail="Video not found")
+        return FileResponse(str(p), media_type="video/mp4")
 
-    with gr.Blocks(title="wav2video — Google Flow Studio") as demo:
-        gr.HTML(
-            '<div class="saas-topbar">'
-            '<div class="saas-brand">'
-            '<span class="saas-logo">wav2video</span>'
-            '<div><p class="saas-title">Google Flow Video Studio</p>'
-            '<p class="saas-sub">Thiết kế kịch bản, giọng đọc & ghép clip AI sạch 100% bản quyền</p></div>'
-            '</div>'
-            '<div class="saas-steps">'
-            '<span class="step-pill"><b>01</b> Tạo Prompt & Audio</span>'
-            '<span class="step-pill"><b>02</b> Nạp Clip Google Flow</span>'
-            '<span class="step-pill"><b>03</b> Ghép & Xuất Phim</span>'
-            '</div>'
-            '</div>'
-        )
-
-        with gr.Row(equal_height=False):
-            # LEFT SIDEBAR: Cấu hình & Bước 1
-            with gr.Column(scale=5, min_width=360):
-                with gr.Group(elem_classes=["saas-card"]):
-                    gr.Markdown("#### 01 · Thiết lập & Ý tưởng")
-                    gemini_in = gr.Textbox(
-                        label="Gemini API Key",
-                        value=cur_key,
-                        type="password",
-                        placeholder="Dán GEMINI_API_KEY (tự lưu vào .env)...",
-                    )
-                    topic_in = gr.Textbox(
-                        label="Chủ đề / Prompt Video",
-                        value=str(cfg.get("topic", "Bí mật lăng mộ Tần Thủy Hoàng")),
-                        placeholder="Ví dụ: Bí ẩn số Pi trong toán học...",
-                        lines=2,
-                    )
-
-                with gr.Group(elem_classes=["saas-card"]):
-                    gr.Markdown("#### 02 · Thông số sản xuất")
-                    with gr.Row():
-                        dur_in = gr.Number(label="Thời lượng (phút)", value=float(cfg.get("duration_mins", 3.0)), minimum=0.5, maximum=20.0)
-                        block_in = gr.Dropdown(label="Block Flow", choices=[("8 giây", "8.0"), ("14 giây", "14.0")], value="8.0")
-                    with gr.Row():
-                        aspect_in = gr.Dropdown(label="Khổ video", choices=aspect_choices, value=str(cfg.get("aspect", "9:16")))
-                        voice_in = gr.Dropdown(label="Giọng đọc AI", choices=voice_choices, value=str(cfg.get("voice", "vanthanhthu")))
-                    with gr.Row():
-                        sub_in = gr.Dropdown(label="Phụ đề", choices=sub_choices, value=str(cfg.get("sub_style", "tiktok_white")))
-                        bgm_in = gr.Dropdown(
-                            label="Nhạc nền",
-                            choices=[("Synth (Không bản quyền)", "synth"), ("Không nhạc", "none")],
-                            value="synth",
-                        )
-                    with gr.Accordion("Tùy chỉnh nâng cao (Font, Cỡ chữ, Dung lượng)", open=False):
-                        font_in = gr.Textbox(label="Font chữ (trống = mặc định)", value=str(cfg.get("sub_font", "")))
-                        with gr.Row():
-                            font_size_in = gr.Number(label="Cỡ chữ (0 = tự động)", value=int(cfg.get("sub_font_size", 0) or 0), minimum=0, maximum=120)
-                            max_mb_in = gr.Number(label="Giới hạn MB", value=float(cfg.get("max_mb", 20.0)), minimum=5.0, maximum=200.0)
-
-                    step1_btn = gr.Button("✨ Bước 1: Tạo Prompt Flow & Audio", elem_classes=["primary-cta"])
-
-                step1_log = gr.Textbox(label="Console Bước 1", lines=6, interactive=False, elem_classes=["dark-log"])
-
-            # RIGHT MAIN WORKSPACE: Prompt, Nạp Video & Xuất Phim
-            with gr.Column(scale=7, min_width=460):
-                with gr.Group(elem_classes=["saas-card"]):
-                    with gr.Row():
-                        flow_dir_dd = gr.Dropdown(
-                            label="Dự án Flow đang làm việc",
-                            choices=flow_dirs,
-                            value=default_flow_dir,
-                            allow_custom_value=True,
-                            scale=4,
-                        )
-                        refresh_btn = gr.Button("🔄 Làm mới", scale=1)
-
-                    prompts_box = gr.Textbox(
-                        label="Prompt Google Flow — Bấm Copy rồi dán sang Google Flow tạo video",
-                        value=init_prompts,
-                        lines=7,
-                        buttons=["copy"],
-                    )
-
-                with gr.Group(elem_classes=["saas-card"]):
-                    gr.Markdown("#### 03 · Nạp Clip Google Flow & Xuất Video")
-                    with gr.Tabs():
-                        with gr.Tab("📁 Kéo thả / Chọn nhiều file"):
-                            upload_box = gr.Files(
-                                label="Chọn nhiều file .mp4 cùng lúc (tự động chuyển vào dự án)",
-                                file_types=[".mp4", ".mov", ".mkv", ".webm"],
-                                file_count="multiple",
-                            )
-                        with gr.Tab("📂 Quét từ thư mục tải về"):
-                            default_dl = str(Path.home() / "Downloads") if (Path.home() / "Downloads").exists() else str(Path.home())
-                            with gr.Row():
-                                source_dir_in = gr.Textbox(label="Đường dẫn thư mục", value=default_dl, scale=4)
-                                scan_dir_btn = gr.Button("🔍 Quét", scale=1)
-                            scan_status = gr.Markdown("")
-                            folder_clips_cbg = gr.CheckboxGroup(
-                                label="Tick các clip muốn dùng (tự chuyển vào dự án khi ghép)",
-                                choices=[],
-                                value=[],
-                            )
-                            with gr.Row():
-                                select_all_btn = gr.Button("✅ Chọn tất cả", size="sm")
-                                import_dir_btn = gr.Button("📥 Chuyển vào dự án", size="sm")
-
-                    with gr.Row():
-                        clips_box = gr.Textbox(label="Clip đã sẵn sàng trong dự án", value=init_clips, lines=3, interactive=False, scale=4)
-                        clear_clips_btn = gr.Button("🗑️ Xóa hết", scale=1)
-
-                    step2_btn = gr.Button("🎬 Bước 2: Ghép & Xuất Video Hoàn Chỉnh (<= 20 MB)", elem_classes=["emerald-cta"])
-                    step2_log = gr.Textbox(label="Console Ghép Phim", lines=5, interactive=False, elem_classes=["dark-log"])
-
-                with gr.Group(elem_classes=["saas-card"]):
-                    with gr.Row():
-                        video_out = gr.Video(label="Video thành phẩm", value=init_vid)
-                        post_box = gr.Textbox(
-                            label="Caption & Hashtag TikTok",
-                            value=init_post,
-                            lines=9,
-                            buttons=["copy"],
-                        )
-
-        step1_btn.click(
-            fn=on_run_step1,
-            inputs=[gemini_in, topic_in, dur_in, block_in, voice_in, aspect_in, bgm_in, sub_in, font_in, font_size_in, max_mb_in],
-            outputs=[step1_log, flow_dir_dd, prompts_box, clips_box, post_box],
-        )
-        refresh_btn.click(
-            fn=on_refresh_dir,
-            inputs=[flow_dir_dd],
-            outputs=[flow_dir_dd, prompts_box, clips_box, post_box, video_out],
-        )
-        flow_dir_dd.change(
-            fn=on_refresh_dir,
-            inputs=[flow_dir_dd],
-            outputs=[flow_dir_dd, prompts_box, clips_box, post_box, video_out],
-        )
-        upload_box.upload(
-            fn=on_upload_clips,
-            inputs=[upload_box, flow_dir_dd],
-            outputs=[clips_box],
-        )
-        scan_dir_btn.click(
-            fn=on_scan_source_dir,
-            inputs=[source_dir_in],
-            outputs=[folder_clips_cbg, scan_status],
-        )
-        select_all_btn.click(
-            fn=on_select_all_scanned,
-            inputs=[source_dir_in],
-            outputs=[folder_clips_cbg],
-        )
-        import_dir_btn.click(
-            fn=on_import_selected_from_dir,
-            inputs=[folder_clips_cbg, flow_dir_dd],
-            outputs=[clips_box],
-        )
-        clear_clips_btn.click(
-            fn=on_clear_clips,
-            inputs=[flow_dir_dd],
-            outputs=[clips_box],
-        )
-        step2_btn.click(
-            fn=on_render_step2,
-            inputs=[gemini_in, flow_dir_dd, upload_box, folder_clips_cbg, aspect_in, sub_in, font_in, font_size_in, max_mb_in],
-            outputs=[step2_log, video_out, post_box, clips_box],
-        )
-
-    print(f"🌐 Đang mở Google Flow Video Studio tại: http://127.0.0.1:{server_port}")
-    demo.launch(server_name="127.0.0.1", server_port=server_port, inbrowser=open_browser, theme=gr.themes.Base(), css=studio_css)
+    url = f"http://127.0.0.1:{server_port}"
+    print(f"🌐 Đang mở Google Flow Video Studio tại: {url}")
+    if open_browser:
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    uvicorn.run(app, host="127.0.0.1", port=server_port, log_level="warning")
 
 
 def run_terminal_wizard() -> None:
@@ -1302,7 +1108,8 @@ if __name__ == "__main__":
             run_gui_app()
         except Exception:
             try:
-                import gradio  # noqa: F401
+                import fastapi  # noqa: F401
+                import uvicorn  # noqa: F401
                 run_web_ui()
             except Exception:
                 run_terminal_wizard()

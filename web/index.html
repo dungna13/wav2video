@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="vi" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>wav2video — Google Flow Studio</title>
+  <style>
+    :root {
+      --bg: #09090b;
+      --surface: #111116;
+      --surface-2: #18181f;
+      --surface-3: #20202a;
+      --border: #27272a;
+      --border-hover: #3f3f46;
+      --text: #fafafa;
+      --text-muted: #a1a1aa;
+      --text-dim: #71717a;
+      --blue: #3b82f6;
+      --blue-hover: #2563eb;
+      --emerald: #10b981;
+      --emerald-hover: #059669;
+      --cyan: #38bdf8;
+      --danger: #ef4444;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(900px 420px at 15% -10%, rgba(59, 130, 246, 0.10), transparent 60%),
+        radial-gradient(700px 360px at 85% -10%, rgba(16, 185, 129, 0.08), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+    .container {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 18px 20px 36px;
+    }
+    /* Topbar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 14px;
+      background: rgba(17, 17, 22, 0.85);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 20px;
+      margin-bottom: 18px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo-badge {
+      background: linear-gradient(135deg, rgba(59,130,246,0.2), rgba(16,185,129,0.16));
+      border: 1px solid rgba(59,130,246,0.45);
+      color: var(--cyan);
+      font-weight: 800;
+      font-size: 12px;
+      letter-spacing: 0.6px;
+      padding: 6px 11px;
+      border-radius: 9px;
+      text-transform: uppercase;
+    }
+    .brand h1 { font-size: 17px; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
+    .brand p { font-size: 12.5px; color: var(--text-muted); margin: 2px 0 0; }
+    .steps { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--surface-2); border: 1px solid var(--border);
+      color: #d4d4d8; font-size: 12px; font-weight: 600;
+      padding: 5px 12px; border-radius: 999px;
+    }
+    .pill span { color: var(--cyan); font-weight: 700; }
+
+    /* Grid */
+    .grid {
+      display: grid;
+      grid-template-columns: 430px 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 1024px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    /* Card */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      margin-bottom: 14px;
+    }
+    .card-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      margin-bottom: 12px;
+    }
+    .card-title {
+      font-size: 13.5px; font-weight: 700; color: var(--text);
+      display: flex; align-items: center; gap: 8px; margin: 0;
+    }
+    .card-num {
+      font-size: 11px; font-weight: 700; color: var(--cyan);
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      padding: 2px 7px; border-radius: 6px;
+    }
+
+    /* Form Controls */
+    .field { margin-bottom: 11px; }
+    .field:last-child { margin-bottom: 0; }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    label {
+      display: block; font-size: 12px; font-weight: 600;
+      color: var(--text-muted); margin-bottom: 5px;
+    }
+    input, select, textarea {
+      width: 100%;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 9px;
+      padding: 9px 11px;
+      font-size: 13px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--blue);
+      background: var(--surface-3);
+    }
+    textarea { resize: vertical; }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      border-radius: 10px; font-size: 13px; font-weight: 600;
+      padding: 9px 14px; cursor: pointer; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--text);
+      transition: all 0.15s ease;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--border-hover); background: var(--surface-3); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary {
+      width: 100%; padding: 11px 16px; font-size: 14px;
+      background: var(--blue-hover); border-color: var(--blue); color: #fff;
+    }
+    .btn-primary:hover:not(:disabled) { background: #1d4ed8; }
+    .btn-emerald {
+      width: 100%; padding: 11px 16px; font-size: 14px;
+      background: var(--emerald-hover); border-color: var(--emerald); color: #fff;
+    }
+    .emerald-glow { box-shadow: 0 0 24px rgba(16, 185, 129, 0.18); }
+    .btn-emerald:hover:not(:disabled) { background: #047857; }
+    .btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
+    .btn-danger { color: #fca5a5; border-color: rgba(239,68,68,0.35); }
+    .btn-danger:hover:not(:disabled) { background: rgba(239,68,68,0.12); }
+
+    /* Accordion */
+    details {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      background: rgba(24, 24, 31, 0.55);
+      margin-bottom: 12px;
+    }
+    summary {
+      cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--text-muted);
+      user-select: none;
+    }
+    details[open] summary { margin-bottom: 10px; color: var(--text); }
+
+    /* Console */
+    .console {
+      background: #050507;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      color: #34d399;
+      height: 150px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .progress-wrap {
+      height: 4px; background: var(--surface-2); border-radius: 999px;
+      overflow: hidden; margin: 10px 0 8px;
+    }
+    .progress-bar {
+      height: 100%; width: 0%;
+      background: linear-gradient(90deg, var(--blue), var(--emerald));
+      transition: width 0.25s ease;
+    }
+
+    /* Prompt Blocks */
+    .prompt-list {
+      display: flex; flex-direction: column; gap: 8px;
+      max-height: 260px; overflow-y: auto; padding-right: 4px;
+    }
+    .prompt-item {
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 12px;
+    }
+    .prompt-item-head {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 6px;
+    }
+    .prompt-tag {
+      font-size: 11px; font-weight: 700; color: var(--cyan);
+      text-transform: uppercase; letter-spacing: 0.4px;
+    }
+    .prompt-body {
+      font-size: 12.5px; color: #e4e4d7; white-space: pre-wrap; margin: 0;
+    }
+
+    /* Tabs */
+    .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+    .tab-btn {
+      flex: 1; padding: 8px 12px; border-radius: 9px; font-size: 12.5px; font-weight: 600;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--text-muted);
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: rgba(59, 130, 246, 0.14);
+      border-color: rgba(59, 130, 246, 0.5);
+      color: var(--text);
+    }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    /* Dropzone & File list */
+    .dropzone {
+      border: 1.5px dashed #3f3f46; border-radius: 12px;
+      background: rgba(24, 24, 31, 0.5);
+      padding: 20px; text-align: center; cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .dropzone.dragover {
+      border-color: var(--cyan); background: rgba(56, 189, 248, 0.08);
+    }
+    .dropzone p { margin: 0; font-size: 13px; color: var(--text-muted); }
+    .dropzone b { color: var(--text); }
+    .file-chips {
+      display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px;
+      max-height: 120px; overflow-y: auto;
+    }
+    .chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--surface-2); border: 1px solid var(--border);
+      padding: 4px 10px; border-radius: 8px; font-size: 12px; color: #e4e4e7;
+    }
+    .scan-list {
+      max-height: 150px; overflow-y: auto; margin-top: 8px;
+      border: 1px solid var(--border); border-radius: 9px;
+      background: var(--surface-2); padding: 6px 10px;
+    }
+    .scan-row {
+      display: flex; align-items: center; gap: 8px; padding: 4px 0;
+      border-bottom: 1px solid rgba(39,39,42,0.6); font-size: 12.5px;
+    }
+    .scan-row:last-child { border-bottom: none; }
+    .scan-row input[type="checkbox"] { width: auto; accent-color: var(--emerald); }
+
+    /* Output */
+    .output-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 768px) { .output-grid { grid-template-columns: 1fr; } }
+    video {
+      width: 100%; max-height: 320px; border-radius: 10px;
+      background: #000; border: 1px solid var(--border);
+    }
+    .empty-note { color: var(--text-dim); font-size: 12.5px; padding: 8px 0; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo-badge">wav2video</span>
+        <div>
+          <h1>Google Flow Video Studio</h1>
+          <p>Dark Studio UI · Kịch bản AI, giọng đọc sạch bản quyền &amp; tự động ghép clip Google Flow</p>
+        </div>
+      </div>
+      <div class="steps">
+        <span class="pill"><span>01</span> Tạo Prompt &amp; Audio</span>
+        <span class="pill"><span>02</span> Nạp Clip Google Flow</span>
+        <span class="pill"><span>03</span> Ghép &amp; Xuất Phim</span>
+      </div>
+    </header>
+
+    <div class="grid">
+      <!-- LEFT PANEL -->
+      <div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title"><span class="card-num">01</span> Thiết lập &amp; Ý tưởng</h2>
+          </div>
+          <div class="field">
+            <label for="geminiKey">Gemini API Key (tự lưu vào .env)</label>
+            <input id="geminiKey" type="password" placeholder="Dán GEMINI_API_KEY của bạn..." />
+          </div>
+          <div class="field">
+            <label for="topic">Chủ đề / Ý tưởng Video</label>
+            <textarea id="topic" rows="2" placeholder="Ví dụ: Bí mật lăng mộ Tần Thủy Hoàng..."></textarea>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title"><span class="card-num">02</span> Thông số sản xuất</h2>
+          </div>
+          <div class="row-2 field">
+            <div>
+              <label for="duration">Thời lượng (phút)</label>
+              <input id="duration" type="number" step="0.5" min="0.5" max="20" value="3.0" />
+            </div>
+            <div>
+              <label for="flowBlock">Block Flow</label>
+              <select id="flowBlock">
+                <option value="8.0">8 giây (Khuyên dùng)</option>
+                <option value="14.0">14 giây</option>
+              </select>
+            </div>
+          </div>
+          <div class="row-2 field">
+            <div>
+              <label for="aspect">Khổ video</label>
+              <select id="aspect">
+                <option value="9:16">9:16 — Dọc (TikTok / Reels)</option>
+                <option value="16:9">16:9 — Ngang (YouTube)</option>
+                <option value="both">both — Cả 2 định dạng</option>
+              </select>
+            </div>
+            <div>
+              <label for="voice">Giọng đọc AI</label>
+              <select id="voice">
+                <option value="vanthanhthu">vanthanhthu — Nam trầm</option>
+                <option value="review_phim">review_phim — Nữ kịch tính</option>
+                <option value="gen_z">gen_z — Nữ Gen Z</option>
+                <option value="giat_gan">giat_gan — Nam Giật Gân</option>
+                <option value="nam_review">nam_review — Nam Hiện Đại</option>
+                <option value="clone">clone — Giọng Clone Offline</option>
+              </select>
+            </div>
+          </div>
+          <div class="row-2 field">
+            <div>
+              <label for="subStyle">Phụ đề</label>
+              <select id="subStyle">
+                <option value="tiktok_white">tiktok_white — Chữ trắng viền đen</option>
+                <option value="tiktok_yellow">tiktok_yellow — Chữ vàng TikTok</option>
+                <option value="none">none — Không phụ đề</option>
+              </select>
+            </div>
+            <div>
+              <label for="bgmMode">Nhạc nền</label>
+              <select id="bgmMode">
+                <option value="synth">Synth (Không bản quyền)</option>
+                <option value="none">Không nhạc nền</option>
+              </select>
+            </div>
+          </div>
+
+          <details>
+            <summary>Tùy chỉnh nâng cao (Font chữ, Cỡ chữ, Giới hạn MB)</summary>
+            <div class="field">
+              <label for="subFont">Font chữ (để trống = mặc định)</label>
+              <input id="subFont" type="text" placeholder="Ví dụ: Inter hoặc /path/to/font.ttf" />
+            </div>
+            <div class="row-2">
+              <div>
+                <label for="subFontSize">Cỡ chữ (0 = tự động)</label>
+                <input id="subFontSize" type="number" min="0" max="120" value="0" />
+              </div>
+              <div>
+                <label for="maxMb">Giới hạn dung lượng (MB)</label>
+                <input id="maxMb" type="number" min="5" max="200" value="20" />
+              </div>
+            </div>
+          </details>
+
+          <button id="btnStep1" class="btn btn-primary">✨ Bước 1: Tạo Prompt Flow &amp; Audio</button>
+          <div class="progress-wrap"><div id="prog1" class="progress-bar"></div></div>
+          <div id="log1" class="console">Sẵn sàng. Nhập API Key + Chủ đề rồi bấm Bước 1.</div>
+        </div>
+      </div>
+
+      <!-- RIGHT PANEL -->
+      <div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title"><span class="card-num">03</span> Prompt Google Flow</h2>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <button id="btnCopyAllPrompts" class="btn btn-sm">📋 Copy tất cả</button>
+              <button id="btnRefreshDir" class="btn btn-sm">🔄 Làm mới</button>
+            </div>
+          </div>
+          <div class="field" style="margin-bottom:10px;">
+            <select id="flowDirSelect"></select>
+          </div>
+          <div id="promptList" class="prompt-list">
+            <div class="empty-note">Chưa có prompt nào. Hãy chạy Bước 1 để AI tạo kịch bản &amp; prompt Google Flow.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title"><span class="card-num">04</span> Nạp Clip Google Flow &amp; Xuất Video</h2>
+            <button id="btnClearClips" class="btn btn-sm btn-danger">🗑️ Xóa hết clip</button>
+          </div>
+
+          <div class="tabs">
+            <button class="tab-btn active" data-tab="tabUpload">📁 Kéo thả / Chọn nhiều file</button>
+            <button class="tab-btn" data-tab="tabScan">📂 Quét từ thư mục tải về</button>
+          </div>
+
+          <div id="tabUpload" class="tab-pane active">
+            <div id="dropzone" class="dropzone">
+              <p><b>Kéo thả nhiều file .mp4 vào đây</b> hoặc bấm để chọn từ máy</p>
+              <p style="font-size:11.5px; color:#71717a; margin-top:4px;">Tự động chuyển thẳng vào thư mục flow_clips/ của dự án</p>
+              <input id="fileInput" type="file" multiple accept=".mp4,.mov,.mkv,.webm" hidden />
+            </div>
+          </div>
+
+          <div id="tabScan" class="tab-pane">
+            <div style="display:flex; gap:8px;">
+              <input id="scanDirInput" type="text" placeholder="/home/.../Downloads" />
+              <button id="btnScanDir" class="btn btn-sm" style="white-space:nowrap;">🔍 Quét video</button>
+            </div>
+            <div id="scanList" class="scan-list" style="display:none;"></div>
+            <div style="display:flex; gap:8px; margin-top:8px;">
+              <button id="btnSelectAllScan" class="btn btn-sm">✅ Chọn tất cả</button>
+              <button id="btnImportScan" class="btn btn-sm">📥 Chuyển clip đã chọn vào dự án</button>
+            </div>
+          </div>
+
+          <div id="readyClips" class="file-chips"></div>
+
+          <div style="margin-top:12px;">
+            <button id="btnStep2" class="btn btn-emerald emerald-glow">🎬 Bước 2: Ghép &amp; Xuất Video Hoàn Chỉnh (&lt;= 20 MB)</button>
+            <div class="progress-wrap"><div id="prog2" class="progress-bar"></div></div>
+            <div id="log2" class="console" style="height:110px;">Nạp các clip Google Flow ở trên rồi bấm Bước 2 để ghép thành video hoàn chỉnh.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title"><span class="card-num">05</span> Video Thành Phẩm &amp; Caption TikTok</h2>
+            <div style="display:flex; gap:8px;">
+              <a id="downloadLink" class="btn btn-sm" style="display:none; text-decoration:none;">⬇️ Tải MP4</a>
+              <button id="btnCopyCaption" class="btn btn-sm">📋 Copy Caption</button>
+            </div>
+          </div>
+          <div class="output-grid">
+            <div>
+              <video id="videoPlayer" controls playsinline></video>
+            </div>
+            <div>
+              <textarea id="postInfo" rows="11" readonly placeholder="Caption & Hashtag TikTok sẽ hiện ở đây sau khi ghép xong..."></textarea>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let currentPromptsRaw = "";
+    let scannedFiles = [];
+
+    function appendLog(el, text) {
+      el.textContent += (el.textContent ? "\n" : "") + text;
+      el.scrollTop = el.scrollHeight;
+    }
+
+    function flashBtn(btn, label) {
+      const orig = btn.textContent;
+      btn.textContent = label;
+      setTimeout(() => { btn.textContent = orig; }, 1400);
+    }
+
+    async function copyText(text, btn) {
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        if (btn) flashBtn(btn, "Đã copy ✓");
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function renderFlowState(state) {
+      const sel = $("flowDirSelect");
+      if (Array.isArray(state.flow_dirs)) {
+        const prev = state.flow_dir || sel.value;
+        sel.innerHTML = "";
+        if (state.flow_dirs.length === 0) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = "-- Chưa có dự án Flow nào --";
+          sel.appendChild(opt);
+        } else {
+          state.flow_dirs.forEach((d) => {
+            const opt = document.createElement("option");
+            opt.value = d;
+            opt.textContent = d.split("/").slice(-1)[0] + "  (" + d + ")";
+            sel.appendChild(opt);
+          });
+          if (prev && state.flow_dirs.includes(prev)) sel.value = prev;
+        }
+      }
+
+      currentPromptsRaw = state.prompts_raw || "";
+      const listEl = $("promptList");
+      listEl.innerHTML = "";
+      if (state.prompts_blocks && state.prompts_blocks.length > 0) {
+        state.prompts_blocks.forEach((blk, idx) => {
+          const item = document.createElement("div");
+          item.className = "prompt-item";
+          const head = document.createElement("div");
+          head.className = "prompt-item-head";
+          const tag = document.createElement("span");
+          tag.className = "prompt-tag";
+          tag.textContent = blk.title || `Prompt #${idx + 1}`;
+          const cbtn = document.createElement("button");
+          cbtn.className = "btn btn-sm";
+          cbtn.textContent = "📋 Copy";
+          cbtn.onclick = () => copyText(blk.text, cbtn);
+          head.appendChild(tag);
+          head.appendChild(cbtn);
+          const pre = document.createElement("p");
+          pre.className = "prompt-body";
+          pre.textContent = blk.text;
+          item.appendChild(head);
+          item.appendChild(pre);
+          listEl.appendChild(item);
+        });
+      } else {
+        const empty = document.createElement("div");
+        empty.className = "empty-note";
+        empty.textContent = state.prompts_raw || "Chưa có prompt nào. Hãy chạy Bước 1.";
+        listEl.appendChild(empty);
+      }
+
+      const chipsEl = $("readyClips");
+      chipsEl.innerHTML = "";
+      if (state.clips && state.clips.length > 0) {
+        state.clips.forEach((c, i) => {
+          const chip = document.createElement("span");
+          chip.className = "chip";
+          chip.textContent = `${i + 1}. ${c.name} (${c.size_mb} MB)`;
+          chipsEl.appendChild(chip);
+        });
+      } else {
+        const empty = document.createElement("span");
+        empty.className = "empty-note";
+        empty.textContent = "Chưa có clip nào trong flow_clips/.";
+        chipsEl.appendChild(empty);
+      }
+
+      $("postInfo").value = state.post_info || "";
+      const vid = $("videoPlayer");
+      const dl = $("downloadLink");
+      if (state.video_url) {
+        vid.src = state.video_url + "&t=" + Date.now();
+        dl.href = state.video_url;
+        dl.download = state.video_name || "final_master.mp4";
+        dl.style.display = "inline-flex";
+      } else {
+        vid.removeAttribute("src");
+        vid.load();
+        dl.style.display = "none";
+      }
+    }
+
+    async function refreshFlowState(flowDir) {
+      const target = flowDir !== undefined ? flowDir : $("flowDirSelect").value;
+      const res = await fetch("/api/flow-state?flow_dir=" + encodeURIComponent(target || ""));
+      const data = await res.json();
+      renderFlowState(data);
+    }
+
+    async function streamSSE(url, payload, logEl, progEl, onDone) {
+      logEl.textContent = "";
+      progEl.style.width = "12%";
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buf = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split("\n\n");
+        buf = parts.pop();
+        for (const part of parts) {
+          if (!part.startsWith("data:")) continue;
+          const msg = JSON.parse(part.slice(5).trim());
+          if (msg.type === "log") {
+            appendLog(logEl, msg.line);
+            const cur = parseFloat(progEl.style.width) || 12;
+            if (cur < 92) progEl.style.width = Math.min(92, cur + 3) + "%";
+          } else if (msg.type === "done") {
+            progEl.style.width = msg.code === 0 ? "100%" : "0%";
+            appendLog(logEl, msg.code === 0 ? "\n✅ HOÀN TẤT!" : `\n⚠️ Dừng với mã lỗi: ${msg.code}`);
+            if (onDone) await onDone(msg);
+          } else if (msg.type === "error") {
+            progEl.style.width = "0%";
+            appendLog(logEl, "❌ " + msg.message);
+          }
+        }
+      }
+    }
+
+    async function uploadFiles(files) {
+      const fd = $("flowDirSelect").value;
+      if (!fd) {
+        alert("Hãy chọn hoặc tạo Dự án Flow ở Bước 1 trước!");
+        return;
+      }
+      if (!files || files.length === 0) return;
+      const form = new FormData();
+      form.append("flow_dir", fd);
+      for (const f of files) form.append("files", f);
+      const res = await fetch("/api/upload-clips", { method: "POST", body: form });
+      const data = await res.json();
+      renderFlowState(data);
+    }
+
+    function getCheckedScanPaths() {
+      return Array.from(document.querySelectorAll('#scanList input[type="checkbox"]:checked')).map((el) => el.value);
+    }
+
+    // Tabs
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        $(btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    // Dropzone
+    const dz = $("dropzone");
+    const fi = $("fileInput");
+    dz.addEventListener("click", () => fi.click());
+    dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
+    dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+    dz.addEventListener("drop", (e) => {
+      e.preventDefault(); dz.classList.remove("dragover");
+      uploadFiles(e.dataTransfer.files);
+    });
+    fi.addEventListener("change", () => uploadFiles(fi.files));
+
+    // Events
+    $("flowDirSelect").addEventListener("change", () => refreshFlowState());
+    $("btnRefreshDir").addEventListener("click", () => refreshFlowState());
+    $("btnCopyAllPrompts").addEventListener("click", () => copyText(currentPromptsRaw, $("btnCopyAllPrompts")));
+    $("btnCopyCaption").addEventListener("click", () => copyText($("postInfo").value, $("btnCopyCaption")));
+
+    $("btnClearClips").addEventListener("click", async () => {
+      const fd = $("flowDirSelect").value;
+      if (!fd) return;
+      const res = await fetch("/api/clear-clips", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ flow_dir: fd }),
+      });
+      renderFlowState(await res.json());
+    });
+
+    $("btnScanDir").addEventListener("click", async () => {
+      const res = await fetch("/api/scan-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source_dir: $("scanDirInput").value }),
+      });
+      const data = await res.json();
+      const box = $("scanList");
+      box.style.display = "block";
+      box.innerHTML = "";
+      scannedFiles = data.files || [];
+      if (data.error || scannedFiles.length === 0) {
+        box.innerHTML = `<div class="empty-note">${data.error || "Không có file video nào."}</div>`;
+        return;
+      }
+      scannedFiles.forEach((f) => {
+        const row = document.createElement("label");
+        row.className = "scan-row";
+        row.innerHTML = `<input type="checkbox" value="${f.path}" /> <span>${f.name} <small style="color:#71717a">(${f.size_mb} MB)</small></span>`;
+        box.appendChild(row);
+      });
+    });
+
+    $("btnSelectAllScan").addEventListener("click", () => {
+      document.querySelectorAll('#scanList input[type="checkbox"]').forEach((c) => (c.checked = true));
+    });
+
+    $("btnImportScan").addEventListener("click", async () => {
+      const fd = $("flowDirSelect").value;
+      const paths = getCheckedScanPaths();
+      if (!fd) return alert("Hãy chọn Dự án Flow trước!");
+      if (paths.length === 0) return;
+      const res = await fetch("/api/import-clips", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ flow_dir: fd, paths }),
+      });
+      renderFlowState(await res.json());
+    });
+
+    $("btnStep1").addEventListener("click", async () => {
+      const btn = $("btnStep1");
+      btn.disabled = true;
+      try {
+        await streamSSE("/api/step1", {
+          gemini_key: $("geminiKey").value,
+          topic: $("topic").value,
+          duration_mins: parseFloat($("duration").value || "3.0"),
+          flow_block: $("flowBlock").value,
+          aspect: $("aspect").value,
+          voice: $("voice").value,
+          sub_style: $("subStyle").value,
+          bgm_mode: $("bgmMode").value,
+          sub_font: $("subFont").value,
+          sub_font_size: parseInt($("subFontSize").value || "0", 10),
+          max_mb: parseFloat($("maxMb").value || "20"),
+        }, $("log1"), $("prog1"), async (msg) => {
+          await refreshFlowState(msg.flow_dir || "");
+        });
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $("btnStep2").addEventListener("click", async () => {
+      const btn = $("btnStep2");
+      const fd = $("flowDirSelect").value;
+      if (!fd) return alert("Hãy chọn hoặc tạo Dự án Flow trước!");
+      btn.disabled = true;
+      try {
+        await streamSSE("/api/step2", {
+          gemini_key: $("geminiKey").value,
+          flow_dir: fd,
+          aspect: $("aspect").value,
+          sub_style: $("subStyle").value,
+          sub_font: $("subFont").value,
+          sub_font_size: parseInt($("subFontSize").value || "0", 10),
+          max_mb: parseFloat($("maxMb").value || "20"),
+          pending_paths: getCheckedScanPaths(),
+        }, $("log2"), $("prog2"), async () => {
+          await refreshFlowState(fd);
+        });
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Init
+    (async function init() {
+      const res = await fetch("/api/init");
+      const data = await res.json();
+      $("geminiKey").value = data.gemini_key || "";
+      if (data.config) {
+        $("topic").value = data.config.topic || "";
+        $("duration").value = data.config.duration_mins || 3.0;
+        $("aspect").value = data.config.aspect || "9:16";
+        $("voice").value = data.config.voice || "vanthanhthu";
+        $("subStyle").value = data.config.sub_style || "tiktok_white";
+        $("subFont").value = data.config.sub_font || "";
+        $("subFontSize").value = data.config.sub_font_size || 0;
+        $("maxMb").value = data.config.max_mb || 20;
+      }
+      $("scanDirInput").value = data.default_downloads || "";
+      await refreshFlowState(data.flow_dirs && data.flow_dirs[0] ? data.flow_dirs[0] : "");
+    })();
+  </script>
+</body>
+</html>
