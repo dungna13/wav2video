@@ -741,6 +741,323 @@ def run_gui_app() -> None:
     root.mainloop()
 
 
+def _list_flow_run_dirs() -> List[str]:
+    """Liệt kê các thư mục Google Flow trong workspace (mới nhất lên đầu)."""
+    if not WORKSPACE_DIR.exists():
+        return []
+    dirs = [
+        p for p in WORKSPACE_DIR.iterdir()
+        if p.is_dir() and ((p / "flow_prompts.txt").exists() or (p / "flow_clips").exists())
+    ]
+    dirs.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return [str(p) for p in dirs]
+
+
+def _read_flow_dir_state(flow_dir: str) -> tuple:
+    """Đọc nội dung flow_prompts.txt, danh sách clip trong flow_clips/, post_info.txt và video thành phẩm."""
+    fd = str(flow_dir or "").strip()
+    if not fd:
+        return ("Chưa chọn thư mục Flow Run.", "Chưa có clip nào.", "", None)
+    p = Path(fd)
+    prompts_txt = ""
+    pf = p / "flow_prompts.txt"
+    if pf.exists():
+        prompts_txt = pf.read_text(encoding="utf-8", errors="ignore")
+    else:
+        prompts_txt = f"Chưa thấy {pf}. Hãy chạy Bước 1 để sinh prompt."
+
+    clips_dir = p / "flow_clips"
+    clips: List[Path] = []
+    if clips_dir.exists():
+        clips = sorted(
+            [f for f in clips_dir.iterdir() if f.is_file() and f.suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"}],
+            key=lambda x: x.name,
+        )
+    if clips:
+        clips_txt = "\n".join(f"{i}. {c.name} ({c.stat().st_size / (1024 * 1024):.1f} MB)" for i, c in enumerate(clips, 1))
+    else:
+        clips_txt = f"Chưa có clip nào trong {clips_dir}"
+
+    post_txt = ""
+    post_f = p / "post_info.txt"
+    if post_f.exists():
+        post_txt = post_f.read_text(encoding="utf-8", errors="ignore")
+
+    vid_path: Optional[str] = None
+    for cand_name in ("final_master.mp4", "final_master_16x9.mp4"):
+        cand = p / cand_name
+        if cand.exists():
+            vid_path = str(cand)
+            break
+    return (prompts_txt, clips_txt, post_txt, vid_path)
+
+
+def run_web_ui(server_port: int = 7860, open_browser: bool = True) -> None:
+    """Chạy giao diện Web Studio bằng Gradio (không cần python3-tk / sudo)."""
+    import gradio as gr
+
+    env_data = load_env_dict()
+    cfg = load_app_config()
+    cur_key = env_data.get("GEMINI_API_KEY", "")
+    if cur_key == "YOUR_GEMINI_API_KEY_HERE":
+        cur_key = ""
+
+    voice_choices = [(label, val) for val, label in VOICE_OPTIONS]
+    aspect_choices = [(label, val) for val, label in ASPECT_OPTIONS]
+    sub_choices = [(label, val) for val, label in SUB_OPTIONS]
+    flow_dirs = _list_flow_run_dirs()
+    default_flow_dir = flow_dirs[0] if flow_dirs else ""
+    init_prompts, init_clips, init_post, init_vid = _read_flow_dir_state(default_flow_dir)
+
+    def _stream_subprocess(cmd: List[str], gemini_key: str):
+        env = os.environ.copy()
+        env["PYTHONPATH"] = f"{BASE_DIR}{os.pathsep}{env.get('PYTHONPATH', '')}"
+        env["PYTHONIOENCODING"] = "utf-8"
+        if gemini_key.strip():
+            env["GEMINI_API_KEY"] = gemini_key.strip()
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(BASE_DIR),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        lines: List[str] = []
+        detected_dir = ""
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            lines.append(line.rstrip("\n"))
+            m_flow = re.search(r"FLOW_RUN_DIR=(.+)", line)
+            if m_flow:
+                detected_dir = m_flow.group(1).strip()
+            yield "\n".join(lines[-120:]), detected_dir, None
+        code = proc.wait()
+        lines.append("\n✅ HOÀN TẤT!" if code == 0 else f"\n⚠️ Tiến trình dừng với mã lỗi: {code}")
+        yield "\n".join(lines[-120:]), detected_dir, code
+
+    def on_run_step1(
+        gemini_key,
+        topic,
+        duration_mins,
+        flow_block_secs,
+        voice,
+        aspect,
+        bgm_mode,
+        sub_style,
+        sub_font,
+        sub_font_size,
+        max_mb,
+    ):
+        key = str(gemini_key or "").strip()
+        if not key:
+            yield "⚠️ Vui lòng nhập Gemini API Key trước khi chạy!", gr.update(), "", "", ""
+            return
+        save_env_keys({"GEMINI_API_KEY": key})
+        new_cfg = {
+            "topic": str(topic or "").strip() or "Bí mật lăng mộ Tần Thủy Hoàng",
+            "duration_mins": float(duration_mins or 3.0),
+            "voice": str(voice or "vanthanhthu"),
+            "aspect": str(aspect or "9:16"),
+            "sub_style": str(sub_style or "tiktok_white"),
+            "sub_font": str(sub_font or "").strip(),
+            "sub_font_size": int(sub_font_size or 0),
+            "max_mb": float(max_mb or 20.0),
+            "footage": "",
+            "script_file": "",
+        }
+        save_app_config(new_cfg)
+        cmd = build_flow_prep_command(new_cfg)
+        if str(flow_block_secs or "").strip():
+            cmd.extend(["--flow-block", str(flow_block_secs).strip()])
+        if str(bgm_mode or "").strip():
+            cmd.extend(["--bgm", str(bgm_mode).strip()])
+
+        final_dir = ""
+        for log_txt, detected_dir, code in _stream_subprocess(cmd, key):
+            if detected_dir:
+                final_dir = detected_dir
+            if code is None:
+                yield log_txt, gr.update(), gr.update(), gr.update(), gr.update()
+            else:
+                all_dirs = _list_flow_run_dirs()
+                chosen = final_dir or (all_dirs[0] if all_dirs else "")
+                p_txt, c_txt, post_txt, _ = _read_flow_dir_state(chosen)
+                yield (
+                    log_txt,
+                    gr.update(choices=all_dirs, value=chosen),
+                    p_txt,
+                    c_txt,
+                    post_txt,
+                )
+
+    def on_refresh_dir(flow_dir):
+        all_dirs = _list_flow_run_dirs()
+        chosen = str(flow_dir or "").strip() or (all_dirs[0] if all_dirs else "")
+        p_txt, c_txt, post_txt, vid = _read_flow_dir_state(chosen)
+        return gr.update(choices=all_dirs, value=chosen), p_txt, c_txt, post_txt, vid
+
+    def on_upload_clips(files, flow_dir):
+        fd = str(flow_dir or "").strip()
+        if not fd:
+            return "⚠️ Hãy chọn hoặc tạo Thư mục Flow Run ở Bước 1 trước khi upload clip."
+        if not files:
+            _, c_txt, _, _ = _read_flow_dir_state(fd)
+            return c_txt
+        clips_dir = Path(fd) / "flow_clips"
+        clips_dir.mkdir(parents=True, exist_ok=True)
+        for f in files:
+            src = Path(f if isinstance(f, str) else getattr(f, "name", str(f)))
+            if src.exists():
+                shutil.copy2(src, clips_dir / src.name)
+        _, c_txt, _, _ = _read_flow_dir_state(fd)
+        return c_txt
+
+    def on_clear_clips(flow_dir):
+        fd = str(flow_dir or "").strip()
+        if not fd:
+            return "Chưa chọn thư mục Flow Run."
+        clips_dir = Path(fd) / "flow_clips"
+        if clips_dir.exists():
+            for f in clips_dir.iterdir():
+                if f.is_file():
+                    f.unlink()
+        _, c_txt, _, _ = _read_flow_dir_state(fd)
+        return c_txt
+
+    def on_render_step2(gemini_key, flow_dir, aspect, sub_style, sub_font, sub_font_size, max_mb):
+        fd = str(flow_dir or "").strip()
+        if not fd or not Path(fd).exists():
+            yield "⚠️ Thư mục Flow Run không hợp lệ. Hãy chạy Bước 1 trước!", None, ""
+            return
+        render_cfg = {
+            "aspect": str(aspect or "9:16"),
+            "sub_style": str(sub_style or "tiktok_white"),
+            "sub_font": str(sub_font or "").strip(),
+            "sub_font_size": int(sub_font_size or 0),
+            "max_mb": float(max_mb or 20.0),
+        }
+        cmd = build_flow_render_command(fd, render_cfg)
+        for log_txt, _, code in _stream_subprocess(cmd, str(gemini_key or "")):
+            if code is None:
+                yield log_txt, None, gr.update()
+            else:
+                _, _, post_txt, vid = _read_flow_dir_state(fd)
+                yield log_txt, vid, post_txt
+
+    with gr.Blocks(title="Google Flow Video Studio — wav2video") as demo:
+        gr.Markdown(
+            "# 🎬 Google Flow Video Studio — wav2video\n"
+            "Luồng 2 bước sạch 100% bản quyền: **Bước 1** tạo kịch bản, giọng đọc & Prompt cho Google Flow → "
+            "**Bước 2** upload các clip `.mp4` từ Google Flow để ghép thành video hoàn chỉnh (<= 20 MB)."
+        )
+
+        with gr.Tabs():
+            with gr.Tab("✨ Bước 1: Tạo Prompt Flow & Audio"):
+                with gr.Row():
+                    gemini_in = gr.Textbox(
+                        label="🔑 Gemini API Key",
+                        value=cur_key,
+                        type="password",
+                        placeholder="Dán GEMINI_API_KEY của bạn...",
+                    )
+                    topic_in = gr.Textbox(
+                        label="💡 Chủ đề / Ý tưởng Video",
+                        value=str(cfg.get("topic", "Bí mật lăng mộ Tần Thủy Hoàng")),
+                    )
+                with gr.Row():
+                    dur_in = gr.Number(label="⏱️ Thời lượng (phút)", value=float(cfg.get("duration_mins", 3.0)), minimum=0.5, maximum=20.0)
+                    block_in = gr.Dropdown(label="🎞️ Độ dài mỗi clip Flow (giây)", choices=["8.0", "14.0"], value="8.0")
+                    voice_in = gr.Dropdown(label="🎙️ Giọng đọc AI", choices=voice_choices, value=str(cfg.get("voice", "vanthanhthu")))
+                with gr.Row():
+                    aspect_in = gr.Dropdown(label="📐 Tỉ lệ khung hình", choices=aspect_choices, value=str(cfg.get("aspect", "9:16")))
+                    bgm_in = gr.Dropdown(label="🎵 Nhạc nền (Chống gậy bản quyền)", choices=[("synth — Nhạc nền tự tổng hợp (An toàn 100%)", "synth"), ("none — Không nhạc nền (Chỉ giọng đọc)", "none")], value="synth")
+                    sub_in = gr.Dropdown(label="📝 Kiểu phụ đề", choices=sub_choices, value=str(cfg.get("sub_style", "tiktok_white")))
+                with gr.Row():
+                    font_in = gr.Textbox(label="🔤 Font chữ (để trống = mặc định)", value=str(cfg.get("sub_font", "")))
+                    font_size_in = gr.Number(label="📏 Cỡ chữ (0 = tự động)", value=int(cfg.get("sub_font_size", 0) or 0), minimum=0, maximum=120)
+                    max_mb_in = gr.Number(label="📦 Giới hạn dung lượng (MB)", value=float(cfg.get("max_mb", 20.0)), minimum=5.0, maximum=200.0)
+
+                step1_btn = gr.Button("🚀 BẮT ĐẦU TẠO PROMPT & AUDIO", variant="primary")
+                step1_log = gr.Textbox(label="📜 Tiến trình Bước 1", lines=10, interactive=False)
+
+            with gr.Tab("🎞️ Bước 2: Xem Prompt, Upload Video & Xuất Phim"):
+                with gr.Row():
+                    flow_dir_dd = gr.Dropdown(
+                        label="📁 Thư mục Flow Run (chứa flow_prompts.txt & flow_clips/)",
+                        choices=flow_dirs,
+                        value=default_flow_dir,
+                        allow_custom_value=True,
+                        scale=4,
+                    )
+                    refresh_btn = gr.Button("🔄 Làm mới", scale=1)
+
+                prompts_box = gr.Textbox(
+                    label="📋 Prompt Google Flow (flow_prompts.txt) — Copy từng block dán vào Google Flow",
+                    value=init_prompts,
+                    lines=12,
+                    buttons=["copy"],
+                )
+                with gr.Row():
+                    upload_box = gr.Files(
+                        label="📁 Kéo thả hoặc chọn các file .mp4 tải từ Google Flow",
+                        file_types=[".mp4", ".mov", ".mkv", ".webm"],
+                        file_count="multiple",
+                    )
+                    with gr.Column():
+                        clips_box = gr.Textbox(label="📂 Danh sách clip trong flow_clips/", value=init_clips, lines=6, interactive=False)
+                        clear_clips_btn = gr.Button("🗑️ Xóa toàn bộ clip trong flow_clips/")
+
+                step2_btn = gr.Button("🎬 GHÉP & XUẤT VIDEO HOÀN CHỈNH (<= 20 MB)", variant="primary")
+                step2_log = gr.Textbox(label="📜 Tiến trình ghép phim Bước 2", lines=8, interactive=False)
+
+                with gr.Row():
+                    video_out = gr.Video(label="🎬 Video thành phẩm", value=init_vid)
+                    post_box = gr.Textbox(
+                        label="📋 Caption & Hashtag TikTok (post_info.txt)",
+                        value=init_post,
+                        lines=10,
+                        buttons=["copy"],
+                    )
+
+        step1_btn.click(
+            fn=on_run_step1,
+            inputs=[gemini_in, topic_in, dur_in, block_in, voice_in, aspect_in, bgm_in, sub_in, font_in, font_size_in, max_mb_in],
+            outputs=[step1_log, flow_dir_dd, prompts_box, clips_box, post_box],
+        )
+        refresh_btn.click(
+            fn=on_refresh_dir,
+            inputs=[flow_dir_dd],
+            outputs=[flow_dir_dd, prompts_box, clips_box, post_box, video_out],
+        )
+        flow_dir_dd.change(
+            fn=on_refresh_dir,
+            inputs=[flow_dir_dd],
+            outputs=[flow_dir_dd, prompts_box, clips_box, post_box, video_out],
+        )
+        upload_box.upload(
+            fn=on_upload_clips,
+            inputs=[upload_box, flow_dir_dd],
+            outputs=[clips_box],
+        )
+        clear_clips_btn.click(
+            fn=on_clear_clips,
+            inputs=[flow_dir_dd],
+            outputs=[clips_box],
+        )
+        step2_btn.click(
+            fn=on_render_step2,
+            inputs=[gemini_in, flow_dir_dd, aspect_in, sub_in, font_in, font_size_in, max_mb_in],
+            outputs=[step2_log, video_out, post_box],
+        )
+
+    print(f"🌐 Đang mở Google Flow Video Studio tại: http://127.0.0.1:{server_port}")
+    demo.launch(server_name="127.0.0.1", server_port=server_port, inbrowser=open_browser, theme=gr.themes.Soft())
+
+
 def run_terminal_wizard() -> None:
     """Chế độ dự phòng trên Terminal khi hệ thống không có Tkinter (ví dụ Linux tối giản)."""
     print("=" * 72)
@@ -786,9 +1103,16 @@ def run_terminal_wizard() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        import tkinter  # noqa: F401
-        run_gui_app()
-    except Exception:
-        run_terminal_wizard()
+    if "--web" in sys.argv:
+        run_web_ui()
+    else:
+        try:
+            import tkinter  # noqa: F401
+            run_gui_app()
+        except Exception:
+            try:
+                import gradio  # noqa: F401
+                run_web_ui()
+            except Exception:
+                run_terminal_wizard()
 
