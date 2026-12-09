@@ -900,19 +900,63 @@ def run_web_ui(server_port: int = 7860, open_browser: bool = True) -> None:
         p_txt, c_txt, post_txt, vid = _read_flow_dir_state(chosen)
         return gr.update(choices=all_dirs, value=chosen), p_txt, c_txt, post_txt, vid
 
+    def _copy_paths_to_flow_clips(paths: List[Path], flow_dir: str) -> int:
+        fd = str(flow_dir or "").strip()
+        if not fd:
+            return 0
+        clips_dir = Path(fd) / "flow_clips"
+        clips_dir.mkdir(parents=True, exist_ok=True)
+        copied = 0
+        for src in paths:
+            if src.exists() and src.is_file():
+                dst = clips_dir / src.name
+                if src.resolve() != dst.resolve():
+                    shutil.copy2(src, dst)
+                copied += 1
+        return copied
+
+    def on_scan_source_dir(source_dir):
+        sd = Path(str(source_dir or "").strip()).expanduser()
+        if not sd.exists() or not sd.is_dir():
+            return gr.update(choices=[], value=[]), f"⚠️ Không tìm thấy thư mục: {sd}"
+        vids = sorted(
+            [f for f in sd.iterdir() if f.is_file() and f.suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"}],
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        if not vids:
+            return gr.update(choices=[], value=[]), f"Không có file video (.mp4/.mov/.mkv/.webm) trong {sd}"
+        choices = [(f"{v.name} ({v.stat().st_size / (1024 * 1024):.1f} MB)", str(v)) for v in vids]
+        return gr.update(choices=choices, value=[]), f"✅ Tìm thấy {len(vids)} video trong {sd}. Hãy tick chọn các clip bạn muốn dùng rồi bấm Chuyển hoặc Ghép luôn!"
+
+    def on_select_all_scanned(source_dir):
+        sd = Path(str(source_dir or "").strip()).expanduser()
+        if not sd.exists() or not sd.is_dir():
+            return gr.update()
+        vids = sorted(
+            [f for f in sd.iterdir() if f.is_file() and f.suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"}],
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        return gr.update(value=[str(v) for v in vids])
+
+    def on_import_selected_from_dir(selected_paths, flow_dir):
+        fd = str(flow_dir or "").strip()
+        if not fd:
+            return "⚠️ Hãy chọn hoặc tạo Thư mục Flow Run ở Bước 1 trước!"
+        paths = [Path(p) for p in (selected_paths or [])]
+        if paths:
+            _copy_paths_to_flow_clips(paths, fd)
+        _, c_txt, _, _ = _read_flow_dir_state(fd)
+        return c_txt
+
     def on_upload_clips(files, flow_dir):
         fd = str(flow_dir or "").strip()
         if not fd:
             return "⚠️ Hãy chọn hoặc tạo Thư mục Flow Run ở Bước 1 trước khi upload clip."
-        if not files:
-            _, c_txt, _, _ = _read_flow_dir_state(fd)
-            return c_txt
-        clips_dir = Path(fd) / "flow_clips"
-        clips_dir.mkdir(parents=True, exist_ok=True)
-        for f in files:
-            src = Path(f if isinstance(f, str) else getattr(f, "name", str(f)))
-            if src.exists():
-                shutil.copy2(src, clips_dir / src.name)
+        if files:
+            paths = [Path(f if isinstance(f, str) else getattr(f, "name", str(f))) for f in files]
+            _copy_paths_to_flow_clips(paths, fd)
         _, c_txt, _, _ = _read_flow_dir_state(fd)
         return c_txt
 
@@ -928,11 +972,21 @@ def run_web_ui(server_port: int = 7860, open_browser: bool = True) -> None:
         _, c_txt, _, _ = _read_flow_dir_state(fd)
         return c_txt
 
-    def on_render_step2(gemini_key, flow_dir, aspect, sub_style, sub_font, sub_font_size, max_mb):
+    def on_render_step2(gemini_key, flow_dir, uploaded_files, selected_dir_files, aspect, sub_style, sub_font, sub_font_size, max_mb):
         fd = str(flow_dir or "").strip()
         if not fd or not Path(fd).exists():
-            yield "⚠️ Thư mục Flow Run không hợp lệ. Hãy chạy Bước 1 trước!", None, ""
+            yield "⚠️ Thư mục Flow Run không hợp lệ. Hãy chạy Bước 1 trước!", None, "", gr.update()
             return
+        # Tự động chuyển mọi file đã upload hoặc đã tick chọn từ thư mục ngoài vào flow_clips/ trước khi ghép
+        auto_paths: List[Path] = []
+        for f in (uploaded_files or []):
+            auto_paths.append(Path(f if isinstance(f, str) else getattr(f, "name", str(f))))
+        for p in (selected_dir_files or []):
+            auto_paths.append(Path(p))
+        if auto_paths:
+            _copy_paths_to_flow_clips(auto_paths, fd)
+        _, c_txt, _, _ = _read_flow_dir_state(fd)
+
         render_cfg = {
             "aspect": str(aspect or "9:16"),
             "sub_style": str(sub_style or "tiktok_white"),
@@ -943,10 +997,10 @@ def run_web_ui(server_port: int = 7860, open_browser: bool = True) -> None:
         cmd = build_flow_render_command(fd, render_cfg)
         for log_txt, _, code in _stream_subprocess(cmd, str(gemini_key or "")):
             if code is None:
-                yield log_txt, None, gr.update()
+                yield log_txt, None, gr.update(), c_txt
             else:
-                _, _, post_txt, vid = _read_flow_dir_state(fd)
-                yield log_txt, vid, post_txt
+                _, c_txt_after, post_txt, vid = _read_flow_dir_state(fd)
+                yield log_txt, vid, post_txt, c_txt_after
 
     with gr.Blocks(title="Google Flow Video Studio — wav2video") as demo:
         gr.Markdown(
@@ -1003,13 +1057,34 @@ def run_web_ui(server_port: int = 7860, open_browser: bool = True) -> None:
                 )
                 with gr.Row():
                     upload_box = gr.Files(
-                        label="📁 Kéo thả hoặc chọn các file .mp4 tải từ Google Flow",
+                        label="📁 Cách 1: Kéo thả hoặc chọn nhiều file .mp4 cùng lúc (tự động chuyển vào dự án)",
                         file_types=[".mp4", ".mov", ".mkv", ".webm"],
                         file_count="multiple",
                     )
                     with gr.Column():
-                        clips_box = gr.Textbox(label="📂 Danh sách clip trong flow_clips/", value=init_clips, lines=6, interactive=False)
+                        clips_box = gr.Textbox(label="📂 Danh sách clip đã nạp trong flow_clips/", value=init_clips, lines=6, interactive=False)
                         clear_clips_btn = gr.Button("🗑️ Xóa toàn bộ clip trong flow_clips/")
+
+                with gr.Group():
+                    gr.Markdown("#### 📂 Cách 2: Chọn đường dẫn thư mục chứa video tải về (App tự quét & chuyển file giúp bạn)")
+                    default_dl = str(Path.home() / "Downloads") if (Path.home() / "Downloads").exists() else str(Path.home())
+                    with gr.Row():
+                        source_dir_in = gr.Textbox(
+                            label="Đường dẫn thư mục chứa video",
+                            value=default_dl,
+                            placeholder="/home/.../Downloads",
+                            scale=4,
+                        )
+                        scan_dir_btn = gr.Button("🔍 Quét video", scale=1)
+                    scan_status = gr.Markdown("")
+                    folder_clips_cbg = gr.CheckboxGroup(
+                        label="🎞️ Chọn nhiều clip từ thư mục trên (tick xong bấm Chuyển hoặc bấm thẳng Ghép Video ở dưới)",
+                        choices=[],
+                        value=[],
+                    )
+                    with gr.Row():
+                        select_all_btn = gr.Button("✅ Chọn tất cả clip vừa quét")
+                        import_dir_btn = gr.Button("📥 Chuyển các clip đã chọn vào dự án")
 
                 step2_btn = gr.Button("🎬 GHÉP & XUẤT VIDEO HOÀN CHỈNH (<= 20 MB)", variant="primary")
                 step2_log = gr.Textbox(label="📜 Tiến trình ghép phim Bước 2", lines=8, interactive=False)
@@ -1043,6 +1118,21 @@ def run_web_ui(server_port: int = 7860, open_browser: bool = True) -> None:
             inputs=[upload_box, flow_dir_dd],
             outputs=[clips_box],
         )
+        scan_dir_btn.click(
+            fn=on_scan_source_dir,
+            inputs=[source_dir_in],
+            outputs=[folder_clips_cbg, scan_status],
+        )
+        select_all_btn.click(
+            fn=on_select_all_scanned,
+            inputs=[source_dir_in],
+            outputs=[folder_clips_cbg],
+        )
+        import_dir_btn.click(
+            fn=on_import_selected_from_dir,
+            inputs=[folder_clips_cbg, flow_dir_dd],
+            outputs=[clips_box],
+        )
         clear_clips_btn.click(
             fn=on_clear_clips,
             inputs=[flow_dir_dd],
@@ -1050,8 +1140,8 @@ def run_web_ui(server_port: int = 7860, open_browser: bool = True) -> None:
         )
         step2_btn.click(
             fn=on_render_step2,
-            inputs=[gemini_in, flow_dir_dd, aspect_in, sub_in, font_in, font_size_in, max_mb_in],
-            outputs=[step2_log, video_out, post_box],
+            inputs=[gemini_in, flow_dir_dd, upload_box, folder_clips_cbg, aspect_in, sub_in, font_in, font_size_in, max_mb_in],
+            outputs=[step2_log, video_out, post_box, clips_box],
         )
 
     print(f"🌐 Đang mở Google Flow Video Studio tại: http://127.0.0.1:{server_port}")
