@@ -1003,138 +1003,182 @@ def run_web_ui(server_port: int = 7860, open_browser: bool = True) -> None:
                 yield log_txt, vid, post_txt, c_txt_after
 
     studio_css = """
-    .gradio-container { max-width: 1080px !important; margin: 0 auto !important; }
-    .studio-header {
-        background: linear-gradient(135deg, #1f2937 0%, #111827 100%);
-        color: #f9fafb; padding: 16px 22px; border-radius: 12px; margin-bottom: 10px;
+    .gradio-container {
+        max-width: 1320px !important; margin: 0 auto !important;
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
+        background: #f8fafc !important;
     }
-    .studio-header h1, .studio-header p { color: #f9fafb !important; margin: 0 !important; }
-    .studio-header p { opacity: 0.85; font-size: 14px; margin-top: 4px !important; }
-    .studio-card {
-        border: 1px solid #d1d5db !important; border-radius: 10px !important;
-        padding: 12px 14px !important; background: #f8fafc !important; margin-bottom: 8px !important;
+    .saas-topbar {
+        display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+        background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px;
+        padding: 14px 20px; margin-bottom: 14px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
     }
-    .green-btn button {
-        background: #15803d !important; border-color: #166534 !important;
-        color: #ffffff !important; font-weight: 700 !important; font-size: 15px !important;
-        min-height: 46px !important; border-radius: 8px !important;
+    .saas-brand { display: flex; align-items: center; gap: 10px; }
+    .saas-logo {
+        background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+        color: #ffffff; font-weight: 800; font-size: 13px; padding: 6px 10px;
+        border-radius: 8px; letter-spacing: 0.3px;
     }
-    .green-btn button:hover { background: #166534 !important; }
+    .saas-title { font-size: 17px; font-weight: 700; color: #0f172a; margin: 0; }
+    .saas-sub { font-size: 12.5px; color: #64748b; margin: 0; }
+    .saas-steps { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .step-pill {
+        background: #f1f5f9; color: #334155; border: 1px solid #e2e8f0;
+        font-size: 12px; font-weight: 600; padding: 5px 11px; border-radius: 999px;
+    }
+    .step-pill b { color: #4f46e5; }
+    .saas-card {
+        background: #ffffff !important; border: 1px solid #e2e8f0 !important;
+        border-radius: 14px !important; padding: 14px 16px !important;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+        margin-bottom: 12px !important;
+    }
+    .primary-cta button {
+        background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%) !important;
+        border: none !important; color: #ffffff !important;
+        font-weight: 600 !important; font-size: 14px !important;
+        min-height: 44px !important; border-radius: 10px !important;
+        box-shadow: 0 2px 6px rgba(79, 70, 229, 0.28) !important;
+        transition: all 0.15s ease !important;
+    }
+    .primary-cta button:hover { filter: brightness(1.06); transform: translateY(-1px); }
+    .emerald-cta button {
+        background: linear-gradient(135deg, #059669 0%, #047857 100%) !important;
+        border: none !important; color: #ffffff !important;
+        font-weight: 600 !important; font-size: 14px !important;
+        min-height: 44px !important; border-radius: 10px !important;
+        box-shadow: 0 2px 6px rgba(5, 150, 105, 0.25) !important;
+        transition: all 0.15s ease !important;
+    }
+    .emerald-cta button:hover { filter: brightness(1.06); transform: translateY(-1px); }
     .dark-log textarea {
-        background: #14181d !important; color: #86efac !important;
+        background: #0f172a !important; color: #34d399 !important;
+        border: 1px solid #1e293b !important;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
-        font-size: 12.5px !important; border-radius: 8px !important;
+        font-size: 12px !important; border-radius: 10px !important;
     }
     """
 
-    with gr.Blocks(title="wav2video — Google Flow Video Studio") as demo:
+    with gr.Blocks(title="wav2video — Google Flow Studio") as demo:
         gr.HTML(
-            '<div class="studio-header">'
-            '<h1>🎬 wav2video — Google Flow Video Studio</h1>'
-            '<p>Giao diện 1 trang siêu đơn giản: <b>1. Nhập chủ đề & Tạo Prompt</b> → '
-            '<b>2. Bỏ clip Google Flow vào</b> → <b>3. Ghép thành Video Hoàn Chỉnh</b></p>'
+            '<div class="saas-topbar">'
+            '<div class="saas-brand">'
+            '<span class="saas-logo">wav2video</span>'
+            '<div><p class="saas-title">Google Flow Video Studio</p>'
+            '<p class="saas-sub">Thiết kế kịch bản, giọng đọc & ghép clip AI sạch 100% bản quyền</p></div>'
+            '</div>'
+            '<div class="saas-steps">'
+            '<span class="step-pill"><b>01</b> Tạo Prompt & Audio</span>'
+            '<span class="step-pill"><b>02</b> Nạp Clip Google Flow</span>'
+            '<span class="step-pill"><b>03</b> Ghép & Xuất Phim</span>'
+            '</div>'
             '</div>'
         )
 
-        with gr.Group(elem_classes=["studio-card"]):
-            gr.Markdown("### 1. Cấu hình API Key & Chủ đề")
-            with gr.Row():
-                gemini_in = gr.Textbox(
-                    label="🔑 Gemini API Key (*)",
-                    value=cur_key,
-                    type="password",
-                    placeholder="Dán GEMINI_API_KEY của bạn (tự lưu vào .env)...",
-                    scale=2,
-                )
-                topic_in = gr.Textbox(
-                    label="💡 Chủ đề / Ý tưởng Video",
-                    value=str(cfg.get("topic", "Bí mật lăng mộ Tần Thủy Hoàng")),
-                    placeholder="Ví dụ: Bí ẩn số Pi trong toán học...",
-                    scale=3,
-                )
-
-        with gr.Group(elem_classes=["studio-card"]):
-            gr.Markdown("### 2. Tùy chỉnh Video")
-            with gr.Row():
-                dur_in = gr.Number(label="⏱️ Thời lượng (phút)", value=float(cfg.get("duration_mins", 3.0)), minimum=0.5, maximum=20.0)
-                block_in = gr.Dropdown(label="🎞️ Độ dài mỗi clip Flow", choices=[("8 giây (Mặc định)", "8.0"), ("14 giây", "14.0")], value="8.0")
-                aspect_in = gr.Dropdown(label="📐 Khổ video", choices=aspect_choices, value=str(cfg.get("aspect", "9:16")))
-            with gr.Row():
-                voice_in = gr.Dropdown(label="🎙️ Giọng đọc", choices=voice_choices, value=str(cfg.get("voice", "vanthanhthu")))
-                sub_in = gr.Dropdown(label="📝 Phụ đề", choices=sub_choices, value=str(cfg.get("sub_style", "tiktok_white")))
-                bgm_in = gr.Dropdown(
-                    label="🎵 Nhạc nền (An toàn bản quyền)",
-                    choices=[("Nhạc tổng hợp (Không bản quyền)", "synth"), ("Không nhạc nền", "none")],
-                    value="synth",
-                )
-            with gr.Accordion("⚙️ Tùy chỉnh nâng cao (Font chữ, Cỡ chữ, Dung lượng)", open=False):
-                with gr.Row():
-                    font_in = gr.Textbox(label="🔤 Font chữ (để trống = mặc định)", value=str(cfg.get("sub_font", "")))
-                    font_size_in = gr.Number(label="📏 Cỡ chữ (0 = tự động)", value=int(cfg.get("sub_font_size", 0) or 0), minimum=0, maximum=120)
-                    max_mb_in = gr.Number(label="📦 Giới hạn dung lượng (MB)", value=float(cfg.get("max_mb", 20.0)), minimum=5.0, maximum=200.0)
-
-        with gr.Row():
-            step1_btn = gr.Button("✨ BƯỚC 1: TẠO PROMPT FLOW & AUDIO NGAY", elem_classes=["green-btn"], scale=3)
-            refresh_btn = gr.Button("🔄 Làm mới dự án", scale=1)
-
-        step1_log = gr.Textbox(label="📜 Tiến trình Bước 1", lines=7, interactive=False, elem_classes=["dark-log"])
-
-        with gr.Group(elem_classes=["studio-card"]):
-            gr.Markdown("### 3. Prompt Google Flow, Nạp Video & Xuất Phim Hoàn Chỉnh")
-            flow_dir_dd = gr.Dropdown(
-                label="📁 Dự án Flow đang chọn (tự điền sau Bước 1)",
-                choices=flow_dirs,
-                value=default_flow_dir,
-                allow_custom_value=True,
-            )
-            prompts_box = gr.Textbox(
-                label="📋 Prompt Google Flow — Bấm nút Copy góc phải rồi dán sang Google Flow tạo video",
-                value=init_prompts,
-                lines=9,
-                buttons=["copy"],
-            )
-
-            with gr.Row():
-                with gr.Column(scale=1):
-                    upload_box = gr.Files(
-                        label="📁 Cách A: Kéo thả hoặc chọn nhiều file .mp4 cùng lúc",
-                        file_types=[".mp4", ".mov", ".mkv", ".webm"],
-                        file_count="multiple",
+        with gr.Row(equal_height=False):
+            # LEFT SIDEBAR: Cấu hình & Bước 1
+            with gr.Column(scale=5, min_width=360):
+                with gr.Group(elem_classes=["saas-card"]):
+                    gr.Markdown("#### 01 · Thiết lập & Ý tưởng")
+                    gemini_in = gr.Textbox(
+                        label="Gemini API Key",
+                        value=cur_key,
+                        type="password",
+                        placeholder="Dán GEMINI_API_KEY (tự lưu vào .env)...",
                     )
-                with gr.Column(scale=1):
-                    default_dl = str(Path.home() / "Downloads") if (Path.home() / "Downloads").exists() else str(Path.home())
+                    topic_in = gr.Textbox(
+                        label="Chủ đề / Prompt Video",
+                        value=str(cfg.get("topic", "Bí mật lăng mộ Tần Thủy Hoàng")),
+                        placeholder="Ví dụ: Bí ẩn số Pi trong toán học...",
+                        lines=2,
+                    )
+
+                with gr.Group(elem_classes=["saas-card"]):
+                    gr.Markdown("#### 02 · Thông số sản xuất")
                     with gr.Row():
-                        source_dir_in = gr.Textbox(
-                            label="📂 Cách B: Hoặc chọn thư mục chứa video tải về",
-                            value=default_dl,
-                            scale=3,
+                        dur_in = gr.Number(label="Thời lượng (phút)", value=float(cfg.get("duration_mins", 3.0)), minimum=0.5, maximum=20.0)
+                        block_in = gr.Dropdown(label="Block Flow", choices=[("8 giây", "8.0"), ("14 giây", "14.0")], value="8.0")
+                    with gr.Row():
+                        aspect_in = gr.Dropdown(label="Khổ video", choices=aspect_choices, value=str(cfg.get("aspect", "9:16")))
+                        voice_in = gr.Dropdown(label="Giọng đọc AI", choices=voice_choices, value=str(cfg.get("voice", "vanthanhthu")))
+                    with gr.Row():
+                        sub_in = gr.Dropdown(label="Phụ đề", choices=sub_choices, value=str(cfg.get("sub_style", "tiktok_white")))
+                        bgm_in = gr.Dropdown(
+                            label="Nhạc nền",
+                            choices=[("Synth (Không bản quyền)", "synth"), ("Không nhạc", "none")],
+                            value="synth",
                         )
-                        scan_dir_btn = gr.Button("🔍 Quét", scale=1)
-                    scan_status = gr.Markdown("")
-                    folder_clips_cbg = gr.CheckboxGroup(
-                        label="Tick các clip muốn ghép (tự động chuyển vào dự án)",
-                        choices=[],
-                        value=[],
-                    )
+                    with gr.Accordion("Tùy chỉnh nâng cao (Font, Cỡ chữ, Dung lượng)", open=False):
+                        font_in = gr.Textbox(label="Font chữ (trống = mặc định)", value=str(cfg.get("sub_font", "")))
+                        with gr.Row():
+                            font_size_in = gr.Number(label="Cỡ chữ (0 = tự động)", value=int(cfg.get("sub_font_size", 0) or 0), minimum=0, maximum=120)
+                            max_mb_in = gr.Number(label="Giới hạn MB", value=float(cfg.get("max_mb", 20.0)), minimum=5.0, maximum=200.0)
+
+                    step1_btn = gr.Button("✨ Bước 1: Tạo Prompt Flow & Audio", elem_classes=["primary-cta"])
+
+                step1_log = gr.Textbox(label="Console Bước 1", lines=6, interactive=False, elem_classes=["dark-log"])
+
+            # RIGHT MAIN WORKSPACE: Prompt, Nạp Video & Xuất Phim
+            with gr.Column(scale=7, min_width=460):
+                with gr.Group(elem_classes=["saas-card"]):
                     with gr.Row():
-                        select_all_btn = gr.Button("✅ Chọn tất cả", size="sm")
-                        import_dir_btn = gr.Button("📥 Chuyển vào dự án", size="sm")
+                        flow_dir_dd = gr.Dropdown(
+                            label="Dự án Flow đang làm việc",
+                            choices=flow_dirs,
+                            value=default_flow_dir,
+                            allow_custom_value=True,
+                            scale=4,
+                        )
+                        refresh_btn = gr.Button("🔄 Làm mới", scale=1)
 
-            with gr.Row():
-                clips_box = gr.Textbox(label="📂 Danh sách clip đã sẵn sàng để ghép", value=init_clips, lines=4, interactive=False, scale=4)
-                clear_clips_btn = gr.Button("🗑️ Xóa hết clip", scale=1)
+                    prompts_box = gr.Textbox(
+                        label="Prompt Google Flow — Bấm Copy rồi dán sang Google Flow tạo video",
+                        value=init_prompts,
+                        lines=7,
+                        buttons=["copy"],
+                    )
 
-            step2_btn = gr.Button("🎬 BƯỚC 2: GHÉP & XUẤT VIDEO HOÀN CHỈNH (<= 20 MB)", elem_classes=["green-btn"])
-            step2_log = gr.Textbox(label="📜 Tiến trình ghép phim Bước 2", lines=6, interactive=False, elem_classes=["dark-log"])
+                with gr.Group(elem_classes=["saas-card"]):
+                    gr.Markdown("#### 03 · Nạp Clip Google Flow & Xuất Video")
+                    with gr.Tabs():
+                        with gr.Tab("📁 Kéo thả / Chọn nhiều file"):
+                            upload_box = gr.Files(
+                                label="Chọn nhiều file .mp4 cùng lúc (tự động chuyển vào dự án)",
+                                file_types=[".mp4", ".mov", ".mkv", ".webm"],
+                                file_count="multiple",
+                            )
+                        with gr.Tab("📂 Quét từ thư mục tải về"):
+                            default_dl = str(Path.home() / "Downloads") if (Path.home() / "Downloads").exists() else str(Path.home())
+                            with gr.Row():
+                                source_dir_in = gr.Textbox(label="Đường dẫn thư mục", value=default_dl, scale=4)
+                                scan_dir_btn = gr.Button("🔍 Quét", scale=1)
+                            scan_status = gr.Markdown("")
+                            folder_clips_cbg = gr.CheckboxGroup(
+                                label="Tick các clip muốn dùng (tự chuyển vào dự án khi ghép)",
+                                choices=[],
+                                value=[],
+                            )
+                            with gr.Row():
+                                select_all_btn = gr.Button("✅ Chọn tất cả", size="sm")
+                                import_dir_btn = gr.Button("📥 Chuyển vào dự án", size="sm")
 
-            with gr.Row():
-                video_out = gr.Video(label="🎬 Video thành phẩm (Xem & Tải ngay)", value=init_vid)
-                post_box = gr.Textbox(
-                    label="📋 Caption & Hashtag TikTok (post_info.txt)",
-                    value=init_post,
-                    lines=9,
-                    buttons=["copy"],
-                )
+                    with gr.Row():
+                        clips_box = gr.Textbox(label="Clip đã sẵn sàng trong dự án", value=init_clips, lines=3, interactive=False, scale=4)
+                        clear_clips_btn = gr.Button("🗑️ Xóa hết", scale=1)
+
+                    step2_btn = gr.Button("🎬 Bước 2: Ghép & Xuất Video Hoàn Chỉnh (<= 20 MB)", elem_classes=["emerald-cta"])
+                    step2_log = gr.Textbox(label="Console Ghép Phim", lines=5, interactive=False, elem_classes=["dark-log"])
+
+                with gr.Group(elem_classes=["saas-card"]):
+                    with gr.Row():
+                        video_out = gr.Video(label="Video thành phẩm", value=init_vid)
+                        post_box = gr.Textbox(
+                            label="Caption & Hashtag TikTok",
+                            value=init_post,
+                            lines=9,
+                            buttons=["copy"],
+                        )
 
         step1_btn.click(
             fn=on_run_step1,
