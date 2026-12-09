@@ -1003,58 +1003,77 @@ def run_web_ui(server_port: int = 7860, open_browser: bool = True) -> None:
                 yield log_txt, vid, post_txt, c_txt_after
 
     studio_css = """
-    .gradio-container {
+    :root, .dark, .gradio-container {
+        --body-background-fill: #09090b !important;
+        --background-fill-primary: #111116 !important;
+        --background-fill-secondary: #18181f !important;
+        --block-background-fill: #111116 !important;
+        --block-border-color: #27272a !important;
+        --block-label-background-fill: #18181f !important;
+        --block-label-text-color: #a1a1aa !important;
+        --block-title-text-color: #f4f4f5 !important;
+        --body-text-color: #f4f4f5 !important;
+        --body-text-color-subdued: #a1a1aa !important;
+        --border-color-primary: #27272a !important;
+        --border-color-accent: #3b82f6 !important;
+        --input-background-fill: #18181f !important;
+        --input-border-color: #2e2e38 !important;
+        --input-placeholder-color: #71717a !important;
+        --button-secondary-background-fill: #1f1f27 !important;
+        --button-secondary-background-fill-hover: #272732 !important;
+        --button-secondary-border-color: #32323e !important;
+        --button-secondary-text-color: #f4f4f5 !important;
+        --color-accent: #3b82f6 !important;
+    }
+    html, body, .gradio-container {
+        background: #09090b !important; color: #f4f4f5 !important;
         max-width: 1320px !important; margin: 0 auto !important;
         font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
-        background: #f8fafc !important;
     }
     .saas-topbar {
         display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
-        background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px;
+        background: #111116; border: 1px solid #27272a; border-radius: 14px;
         padding: 14px 20px; margin-bottom: 14px;
-        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
     }
-    .saas-brand { display: flex; align-items: center; gap: 10px; }
+    .saas-brand { display: flex; align-items: center; gap: 12px; }
     .saas-logo {
-        background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
-        color: #ffffff; font-weight: 800; font-size: 13px; padding: 6px 10px;
-        border-radius: 8px; letter-spacing: 0.3px;
+        background: #18181f; border: 1px solid #3b82f6;
+        color: #60a5fa; font-weight: 800; font-size: 12.5px; padding: 6px 11px;
+        border-radius: 8px; letter-spacing: 0.4px;
     }
-    .saas-title { font-size: 17px; font-weight: 700; color: #0f172a; margin: 0; }
-    .saas-sub { font-size: 12.5px; color: #64748b; margin: 0; }
+    .saas-title { font-size: 17px; font-weight: 700; color: #fafafa !important; margin: 0; }
+    .saas-sub { font-size: 12.5px; color: #a1a1aa !important; margin: 0; }
     .saas-steps { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .step-pill {
-        background: #f1f5f9; color: #334155; border: 1px solid #e2e8f0;
-        font-size: 12px; font-weight: 600; padding: 5px 11px; border-radius: 999px;
+        background: #18181f; color: #d4d4d8; border: 1px solid #27272a;
+        font-size: 12px; font-weight: 600; padding: 5px 12px; border-radius: 999px;
     }
-    .step-pill b { color: #4f46e5; }
+    .step-pill b { color: #38bdf8; }
     .saas-card {
-        background: #ffffff !important; border: 1px solid #e2e8f0 !important;
+        background: #111116 !important; border: 1px solid #27272a !important;
         border-radius: 14px !important; padding: 14px 16px !important;
-        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
         margin-bottom: 12px !important;
     }
+    .saas-card h4, .saas-card p, .saas-card span, .saas-card label {
+        color: #e4e4e7 !important;
+    }
     .primary-cta button {
-        background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%) !important;
-        border: none !important; color: #ffffff !important;
-        font-weight: 600 !important; font-size: 14px !important;
+        background: #2563eb !important; border: 1px solid #3b82f6 !important;
+        color: #ffffff !important; font-weight: 600 !important; font-size: 14px !important;
         min-height: 44px !important; border-radius: 10px !important;
-        box-shadow: 0 2px 6px rgba(79, 70, 229, 0.28) !important;
         transition: all 0.15s ease !important;
     }
-    .primary-cta button:hover { filter: brightness(1.06); transform: translateY(-1px); }
+    .primary-cta button:hover { background: #1d4ed8 !important; }
     .emerald-cta button {
-        background: linear-gradient(135deg, #059669 0%, #047857 100%) !important;
-        border: none !important; color: #ffffff !important;
-        font-weight: 600 !important; font-size: 14px !important;
+        background: #059669 !important; border: 1px solid #10b981 !important;
+        color: #ffffff !important; font-weight: 600 !important; font-size: 14px !important;
         min-height: 44px !important; border-radius: 10px !important;
-        box-shadow: 0 2px 6px rgba(5, 150, 105, 0.25) !important;
         transition: all 0.15s ease !important;
     }
-    .emerald-cta button:hover { filter: brightness(1.06); transform: translateY(-1px); }
+    .emerald-cta button:hover { background: #047857 !important; }
     .dark-log textarea {
-        background: #0f172a !important; color: #34d399 !important;
-        border: 1px solid #1e293b !important;
+        background: #050507 !important; color: #34d399 !important;
+        border: 1px solid #27272a !important;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
         font-size: 12px !important; border-radius: 10px !important;
     }
@@ -1227,7 +1246,7 @@ def run_web_ui(server_port: int = 7860, open_browser: bool = True) -> None:
         )
 
     print(f"🌐 Đang mở Google Flow Video Studio tại: http://127.0.0.1:{server_port}")
-    demo.launch(server_name="127.0.0.1", server_port=server_port, inbrowser=open_browser, theme=gr.themes.Soft(), css=studio_css)
+    demo.launch(server_name="127.0.0.1", server_port=server_port, inbrowser=open_browser, theme=gr.themes.Base(), css=studio_css)
 
 
 def run_terminal_wizard() -> None:
